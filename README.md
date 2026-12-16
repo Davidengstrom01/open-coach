@@ -11,10 +11,20 @@ the app plans training, logs diet and pulls Garmin health data to show progress.
 
 ## Quick start
 
+On any Linux machine with Docker:
+
 ```sh
-cp .env.example .env   # fill in the values
-docker compose up -d
+git clone <this repo> open-coach && cd open-coach
+./scripts/install.sh
 ```
+
+The installer checks requirements (and says how to install what's missing), creates `.env` with
+fresh secrets, finds free ports, sets up Tailscale HTTPS if Tailscale is installed, starts the app and
+prints the QR code for your phone. Run it again any time: it keeps your settings and data.
+Options: `--domain coach.example.com` for a public domain, `--no-tailscale` for local only, `--yes` for no questions.
+
+`./scripts/test-install.sh` tests the installer end to end on this machine in a throwaway copy
+(separate Docker project, free ports) and removes it afterwards.
 
 One server, one person, one phone. On first start the server prints a QR code
 (`docker compose logs api`). Scan it with your phone, enter your name, and the phone is paired.

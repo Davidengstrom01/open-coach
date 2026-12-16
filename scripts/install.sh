@@ -1,0 +1,180 @@
+#!/usr/bin/env bash
+# open-coach installer (Docker). Safe to run again: it keeps your .env and data.
+#
+#   ./scripts/install.sh                 # interactive; uses Tailscale if it's set up
+#   ./scripts/install.sh --yes           # no questions, defaults only
+#   ./scripts/install.sh --domain coach.example.com   # public HTTPS on your own domain
+#   ./scripts/install.sh --no-tailscale  # local only (http://127.0.0.1:<port>), for testing
+#
+# Other options: --http-port N  --https-port N (Tailscale port, default 8443)
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+ROOT=$(pwd)
+
+YES=0 DOMAIN="" USE_TS=auto HTTP_PORT="" TS_PORT=8443
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --yes|-y) YES=1 ;;
+    --domain) DOMAIN=${2:?--domain needs a value}; shift ;;
+    --no-tailscale) USE_TS=no ;;
+    --http-port) HTTP_PORT=${2:?}; shift ;;
+    --https-port) TS_PORT=${2:?}; shift ;;
+    -h|--help) sed -n '2,10p' "$0"; exit 0 ;;
+    *) echo "Unknown option: $1" >&2; exit 2 ;;
+  esac
+  shift
+done
+
+bold() { printf '\033[1m%s\033[0m\n' "$*"; }
+info() { printf '  %s\n' "$*"; }
+die() { printf '\033[31mError:\033[0m %s\n' "$*" >&2; exit 1; }
+ask() { # ask "question" default -> answer
+  local a
+  if [ "$YES" = 1 ] || [ ! -t 0 ]; then echo "$2"; return; fi
+  read -r -p "  $1 [$2] " a </dev/tty
+  echo "${a:-$2}"
+}
+
+# ---------- 1. Requirements ----------
+bold "1/5 Checking requirements"
+. /etc/os-release 2>/dev/null || true
+OS_ID=${ID:-unknown}
+hint() {
+  case "$OS_ID" in
+    ubuntu|debian|raspbian|pop|linuxmint) echo "sudo apt install $1" ;;
+    fedora|rhel|centos|rocky|almalinux) echo "sudo dnf install $1" ;;
+    arch|manjaro|endeavouros|omarchy) echo "sudo pacman -S $1" ;;
+    *) echo "install $1 with your package manager" ;;
+  esac
+}
+missing=0
+need() { # need command package
+  if ! command -v "$1" >/dev/null 2>&1; then
+    info "missing: $1  ->  $(hint "$2")"; missing=1
+  fi
+}
+need git git
+need openssl openssl
+need curl curl
+need docker docker
+[ "$missing" = 0 ] || die "install the missing tools above, then run this again."
+docker compose version >/dev/null 2>&1 || die "Docker Compose v2 is missing -> $(hint docker-compose)"
+docker info >/dev/null 2>&1 || die "can't talk to Docker. Is it running, and is your user in the docker group? (sudo usermod -aG docker \$USER, then log in again)"
+info "OK on ${PRETTY_NAME:-$OS_ID}"
+
+# ---------- helpers for .env ----------
+ENV=.env
+get_env() { grep -E "^$1=" "$ENV" 2>/dev/null | tail -1 | cut -d= -f2- || true; }
+set_env() { # set_env KEY VALUE (adds or replaces)
+  local tmp; tmp=$(mktemp)
+  awk -v k="$1" -v v="$2" 'BEGIN{d=0} index($0, k"=")==1 {print k"="v; d=1; next} {print} END{if(!d) print k"="v}' "$ENV" >"$tmp"
+  cat "$tmp" >"$ENV"; rm -f "$tmp"
+}
+port_free() { ! ss -ltn 2>/dev/null | awk '{print $4}' | grep -Eq "[:.]$1\$"; }
+free_port() { # free_port start
+  local p=$1
+  while ! port_free "$p"; do p=$((p + 1)); done
+  echo "$p"
+}
+
+# ---------- 2. Settings (.env) ----------
+bold "2/5 Settings"
+if [ ! -f "$ENV" ]; then
+  cp .env.example "$ENV"
+  chmod 600 "$ENV"
+  pw=$(openssl rand -hex 24)
+  set_env POSTGRES_PASSWORD "$pw"
+  set_env DATABASE_URL "postgres://$(get_env POSTGRES_USER):$pw@db:5432/$(get_env POSTGRES_DB)"
+  set_env APP_ENCRYPTION_KEY "$(openssl rand -base64 32)"
+  info "created .env with new secrets"
+else
+  info "keeping existing .env (secrets unchanged)"
+  [ -n "$(get_env APP_ENCRYPTION_KEY)" ] || set_env APP_ENCRYPTION_KEY "$(openssl rand -base64 32)"
+fi
+
+# Ports: keep what .env has if still ours, otherwise find free ones.
+running=$(docker compose ps -q 2>/dev/null | wc -l)
+pick() { # pick KEY default
+  local cur; cur=$(get_env "$1")
+  if [ -n "$cur" ] && { [ "$running" -gt 0 ] || port_free "$cur"; }; then echo "$cur"; else free_port "$2"; fi
+}
+HTTP_PORT=${HTTP_PORT:-$(pick HTTP_PORT 8090)}
+set_env HTTP_PORT "$HTTP_PORT"
+set_env HTTPS_PORT "$(pick HTTPS_PORT 8453)"
+set_env DB_HOST_PORT "$(pick DB_HOST_PORT 5432)"
+
+# How the phone reaches the server.
+TS_NAME=""
+if [ -z "$DOMAIN" ] && [ "$USE_TS" != no ] && command -v tailscale >/dev/null 2>&1; then
+  TS_NAME=$(tailscale status --json 2>/dev/null | grep -m1 -o '"DNSName": *"[^"]*"' | sed 's/.*"\([^"]*\)"$/\1/; s/\.$//' || true)
+fi
+
+if [ -n "$DOMAIN" ]; then
+  MODE=domain
+  set_env APP_DOMAIN "$DOMAIN"
+  set_env BIND_ADDRESS 0.0.0.0
+  set_env HTTP_PORT 80; set_env HTTPS_PORT 443; HTTP_PORT=80
+  set_env APP_URL "https://$DOMAIN"
+  set_env COOKIE_SECURE true
+  info "public domain: https://$DOMAIN (point its DNS here and open ports 80 and 443)"
+elif [ -n "$TS_NAME" ] && [ "$(ask "Use Tailscale ($TS_NAME) so your phone can reach it privately? (y/n)" y)" = y ]; then
+  MODE=tailscale
+  set_env APP_DOMAIN :80
+  set_env BIND_ADDRESS 127.0.0.1
+  set_env APP_URL "https://$TS_NAME:$TS_PORT"
+  set_env COOKIE_SECURE true
+  info "private over Tailscale: https://$TS_NAME:$TS_PORT"
+else
+  MODE=local
+  set_env APP_DOMAIN :80
+  set_env BIND_ADDRESS 127.0.0.1
+  set_env APP_URL "http://127.0.0.1:$HTTP_PORT"
+  set_env COOKIE_SECURE false
+  info "local only: http://127.0.0.1:$HTTP_PORT (phones can't reach this; use Tailscale or --domain)"
+fi
+
+# ---------- 3. Start ----------
+bold "3/5 Building and starting (first time takes a few minutes)"
+BUILD_LOG=$(mktemp)
+if ! docker compose up -d --build --quiet-pull >"$BUILD_LOG" 2>&1; then
+  tail -40 "$BUILD_LOG" >&2
+  die "build or start failed; full log: $BUILD_LOG"
+fi
+rm -f "$BUILD_LOG"
+info "containers running"
+
+# ---------- 4. Wait until healthy ----------
+bold "4/5 Waiting for the app"
+ok=0
+for _ in $(seq 1 90); do
+  if curl -fsS "http://127.0.0.1:$HTTP_PORT/api/health" >/dev/null 2>&1; then ok=1; break; fi
+  sleep 2
+done
+if [ "$ok" != 1 ] && [ "$MODE" = domain ]; then
+  curl -fsS "https://$DOMAIN/api/health" >/dev/null 2>&1 && ok=1
+fi
+[ "$ok" = 1 ] || { docker compose logs --tail 30 api >&2; die "the app did not become healthy; see the log above."; }
+info "app is up"
+
+if [ "$MODE" = tailscale ]; then
+  if tailscale serve --bg --https="$TS_PORT" "http://127.0.0.1:$HTTP_PORT" >/dev/null 2>&1; then
+    info "tailscale serve: https://$TS_NAME:$TS_PORT -> 127.0.0.1:$HTTP_PORT"
+  else
+    info "couldn't run tailscale serve as $USER. Run this once, then you're set:"
+    info "  sudo tailscale serve --bg --https=$TS_PORT http://127.0.0.1:$HTTP_PORT"
+    info "(Also check HTTPS certificates are on: Tailscale admin console -> DNS.)"
+  fi
+fi
+
+# ---------- 5. Pair your phone ----------
+bold "5/5 Pair your phone"
+needs=$(curl -fsS "http://127.0.0.1:$HTTP_PORT/api/setup/status" 2>/dev/null || true)
+if echo "$needs" | grep -q '"needsSetup":true'; then
+  docker compose exec -T api node dist/cli.js pair
+  [ "$MODE" = tailscale ] && info "Your phone needs the Tailscale app, signed in to the same tailnet."
+  info "On iPhone: open the address, Add to Home Screen, open the app, then scan or paste the code."
+else
+  info "Already paired. New phone? Run: docker compose exec api node dist/cli.js pair"
+fi
+bold "Done. open-coach: $(get_env APP_URL)"
