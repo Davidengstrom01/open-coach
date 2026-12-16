@@ -1,0 +1,165 @@
+# Installing open-coach
+
+open-coach runs on your own Linux server (home server, Raspberry Pi 5, NAS or VPS) and pairs with
+one phone. Each install is fully separate: one server, one person, one phone.
+
+- [1. Install](#1-install)
+- [2. Reach it from your phone](#2-reach-it-from-your-phone)
+- [3. Pair your phone](#3-pair-your-phone)
+- [4. Connect an AI](#4-connect-an-ai)
+- [5. Connect Garmin (optional)](#5-connect-garmin-optional)
+- [6. Turn on notifications](#6-turn-on-notifications)
+- [Updating](#updating)
+- [Logs and troubleshooting](#logs-and-troubleshooting)
+
+## 1. Install
+
+You need Linux with git, curl, openssl and Docker with Docker Compose. The installer tells you how to
+install anything that's missing (apt, dnf or pacman).
+
+```sh
+git clone https://github.com/Davidengstrom01/open-coach.git && cd open-coach
+./scripts/install.sh
+```
+
+The installer:
+
+1. checks requirements;
+2. creates `.env` with fresh secrets, readable only by you, and picks free ports;
+3. asks how your phone should reach the server (see step 2);
+4. builds and starts the app and waits until it answers;
+5. prints a QR code to pair your phone.
+
+Run it again any time: it keeps your settings, secrets and data.
+
+| Option | What it does |
+|---|---|
+| `--domain coach.example.com` | Serve on a public domain with a Let's Encrypt certificate |
+| `--no-tailscale` | Only reachable on this machine |
+| `--with-ollama` | Also set up a local AI model with Ollama (see step 4) |
+| `--ollama-model <name>` | Which Ollama model to download (default `qwen3:8b`) |
+| `--http-port <n>` / `--https-port <n>` | Choose the ports instead of picking free ones |
+| `--yes` | Don't ask questions; use the defaults |
+
+To check the installer itself, `./scripts/test-install.sh` installs a throwaway copy on free ports,
+runs 16 checks and removes it again. Your running app isn't touched.
+
+## 2. Reach it from your phone
+
+**Tailscale (recommended, private).** If Tailscale is installed, the installer uses it by default.
+The app is then only reachable inside your tailnet; nothing is exposed to the internet.
+
+1. In the Tailscale admin console, turn on HTTPS certificates (DNS → HTTPS Certificates).
+2. Run the installer. If `tailscale serve` needs sudo, it prints the exact command for you to run.
+3. Install the Tailscale app on your phone and sign in to the same tailnet.
+
+The app is then at `https://<machine>.<tailnet>.ts.net:8443`. Always use `https://`.
+
+<details>
+<summary>Setting up Tailscale by hand</summary>
+
+1. In `.env`: `APP_DOMAIN=:80`, `BIND_ADDRESS=127.0.0.1`, `HTTP_PORT=8090` (Caddy serves plain HTTP on this machine only).
+2. `tailscale serve --bg --https=8443 http://127.0.0.1:8090`
+3. Set `APP_URL=https://<machine>.<tailnet>.ts.net:8443` and run `docker compose up -d`.
+</details>
+
+**Public domain.** Run `./scripts/install.sh --domain coach.example.com`, point the domain's DNS at the
+server and open ports 80 and 443. Caddy gets the certificate.
+
+## 3. Pair your phone
+
+There are no accounts, emails or passwords. The phone that scans the server's code is yours.
+
+1. Open the app's address on your phone.
+2. Add it to the home screen:
+   - **iPhone (Safari):** Share → Add to Home Screen.
+   - **Android (Chrome):** ⋮ → Install app (or Add to Home screen).
+3. Open the app from the home screen, then scan the QR code the installer printed, or paste its code.
+4. Enter your name.
+
+On iPhone, pair inside the installed app, not in Safari: the home-screen app keeps its own sign-in.
+
+**Need a new code?** (new phone, or signed out after 14 days without use)
+
+```sh
+docker compose exec api node dist/cli.js pair
+```
+
+The code works once, for 15 minutes. Pairing a new phone signs out the old one. Having access to the
+server is what proves it's yours, so keep your phone's screen lock on.
+
+## 4. Connect an AI
+
+Right after pairing, the app asks which AI the coach should use. It checks the connection before
+saving. Keys are stored encrypted on the server, and the phone only ever sees the last 4 characters.
+Change it any time: gear → AI → Change.
+
+| Choice | What you need | Notes |
+|---|---|---|
+| **Claude** (recommended) | An API key from [console.anthropic.com](https://console.anthropic.com) | Defaults to Claude Haiku 5.5: fast, good with the coach's tools, a few cents a month |
+| **Gemini** | A key from [aistudio.google.com](https://aistudio.google.com) → Get API key | Free tier within daily limits; on the free tier Google may use your messages to improve its products. The app tests which models answer and puts the fast ones first |
+| **ChatGPT** | An OpenAI API key | |
+| **Ollama on this server** | `./scripts/install.sh --with-ollama` | Free and fully local, but slower and weaker with tools (10–40 s replies on a small GPU) |
+| **Other local model** | Any OpenAI-compatible server address | e.g. LM Studio or Ollama on another machine |
+
+<details>
+<summary>More about Ollama</summary>
+
+Ollama runs on the machine itself, not in Docker, so it can use an NVIDIA GPU. It runs as your user
+service (`systemctl --user status ollama`) and listens only on Docker's bridge address
+`172.17.0.1:11434`, so the app can reach it and your LAN can't.
+
+- With ufw on, let Docker through once:
+  `sudo ufw allow from 172.16.0.0/12 to 172.17.0.1 port 11434 proto tcp`
+- Chat with it in a terminal: `OLLAMA_HOST=172.17.0.1:11434 ollama run qwen3:8b`
+- The service raises Ollama's context to 12k tokens (the coach's prompt is 4–8k), and the app turns
+  off the model's slow "thinking" mode.
+- Meal photos need a vision model, such as `qwen2.5vl` or `gemma3`.
+</details>
+
+## 5. Connect Garmin (optional)
+
+Gear → Garmin → Connect, then sign in with your Garmin Connect email and password, plus the code
+Garmin sends if two-step login is on. The password goes to Garmin once and is never stored; the server
+keeps Garmin's login token, encrypted.
+
+After that it syncs every 30 minutes (05:00–midnight) and right before the morning plan, starting with
+the last 2 weeks of recovery and a month of workouts.
+
+> Garmin has no official API for personal use. The sync uses the unofficial
+> [garminconnect](https://github.com/cyberjunky/python-garminconnect) library and can break when
+> Garmin changes its sign-in; updating usually fixes it.
+
+## 6. Turn on notifications
+
+Gear → Notifications → Turn on, then allow notifications, then Send a test. On iPhone this only works
+in the app installed on the home screen (iOS 16.4+).
+
+## Updating
+
+```sh
+cd open-coach
+git pull
+./scripts/install.sh
+```
+
+Your settings and data are kept. Database changes are applied automatically when the app starts.
+
+## Logs and troubleshooting
+
+Run these in the `open-coach` folder on the server:
+
+```sh
+docker compose ps                  # is everything running?
+docker compose logs -f api         # the app (JSON, one line per request)
+docker compose logs -f garmin      # Garmin sync
+docker compose logs api | grep -E '"level":(40|50)'   # warnings and errors only
+```
+
+| Problem | Fix |
+|---|---|
+| The phone can't open the address | Tailscale must be on on the phone, and the address must start with `https://` |
+| The coach doesn't answer | Check the AI under gear → AI. The chat says when a key is wrong, out of credits or the model is retired |
+| Replies take very long | Local models are slow on small GPUs; a hosted model answers in seconds |
+| `clear` says `unknown terminal type` over SSH | Your terminal's type is missing on the server: `infocmp -x $TERM \| ssh <server> -- tic -x -` |
+| Signed out | Get a new code with `docker compose exec api node dist/cli.js pair` |
