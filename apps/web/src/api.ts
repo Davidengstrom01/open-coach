@@ -1,7 +1,6 @@
 export interface User {
   id: string;
   displayName: string;
-  role: "owner" | "athlete" | "coach";
 }
 
 export class ApiError extends Error {
@@ -28,7 +27,6 @@ export async function api<T>(path: string, body?: unknown, method = body === und
 const messages: Record<string, string> = {
   invalid_or_expired: "This code has expired or was already used. Make a new one.",
   name_required: "Enter your name.",
-  already_set_up: "This server already has an owner. Ask them for an invite.",
 };
 
 export function errorText(e: unknown): string {

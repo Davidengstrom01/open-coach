@@ -36,12 +36,10 @@ const updatedAt = () =>
 
 // ---------- Users and sign-in ----------
 
-export const userRole = pgEnum("user_role", ["owner", "athlete", "coach"]);
-
+/** The one person this server belongs to. Data tables keep a user_id so the schema stays simple. */
 export const users = pgTable("users", {
   id: id(),
   displayName: text("display_name").notNull(),
-  role: userRole("role").notNull().default("athlete"),
   timezone: text("timezone").notNull().default("UTC"),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
@@ -433,22 +431,19 @@ export const auditLog = pgTable(
   (t) => [index("audit_log_user_created_idx").on(t.userId, t.createdAt)],
 );
 
-// ---------- Pairing (the only way in: no email or passwords) ----------
+// ---------- Pairing (the only way in: one server, one phone) ----------
 
-export const pairingPurpose = pgEnum("pairing_purpose", ["setup", "device", "invite", "recovery"]);
+export const pairingPurpose = pgEnum("pairing_purpose", ["setup", "recovery"]);
 
 /**
- * One-time codes, shown as a QR code or link. Claiming one signs the device in.
- * With userId set, the device signs in as that user; without, a new user is created with `role`.
+ * One-time codes printed by the server (first start, or the `pair` command) as a QR code.
+ * Claiming one signs the phone in and signs out any previous phone.
  */
 export const pairingTokens = pgTable("pairing_tokens", {
   id: id(),
   purpose: pairingPurpose("purpose").notNull(),
   /** SHA-256 of the token; the token itself is shown once. */
   tokenHash: text("token_hash").notNull().unique(),
-  userId: uuid("user_id").references(() => users.id, { onDelete: "cascade" }),
-  role: userRole("role"),
-  createdBy: uuid("created_by").references(() => users.id, { onDelete: "cascade" }),
   expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
   usedAt: timestamp("used_at", { withTimezone: true }),
   createdAt: createdAt(),

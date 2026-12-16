@@ -234,9 +234,6 @@ importers:
       '@open-coach/shared':
         specifier: workspace:*
         version: link:../../packages/shared
-      qrcode:
-        specifier: ^1.5.4
-        version: 1.5.4
       react:
         specifier: ^19.3.1
         version: 19.3.1
@@ -244,9 +241,6 @@ importers:
         specifier: ^19.3.1
         version: 19.3.1(react@19.3.1)
     devDependencies:
-      '@types/qrcode':
-        specifier: ^1.5.6
-        version: 1.5.6
       '@types/react':
         specifier: ^19.3.4
         version: 19.3.4

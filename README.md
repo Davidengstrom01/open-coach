@@ -5,7 +5,7 @@ the app plans training, logs diet and pulls Garmin health data to show progress.
 
 - Runs on your own server (home server, Raspberry Pi 5, NAS or VPS) with Docker Compose.
 - Works with Claude, OpenAI or a local OpenAI-compatible model.
-- Installs on your phone as a PWA.
+- Installs on your phone as a PWA. One server per person, paired with one phone.
 
 > Garmin sync uses an unofficial personal login and can break when Garmin changes its site.
 
@@ -16,17 +16,18 @@ cp .env.example .env   # fill in the values
 docker compose up -d
 ```
 
-On first start the server prints a QR code (`docker compose logs api`). Scan it with your phone,
-enter your name, and that phone is the owner. There are no emails or passwords: devices sign in
-with one-time QR codes.
+One server, one person, one phone. On first start the server prints a QR code
+(`docker compose logs api`). Scan it with your phone, enter your name, and the phone is paired.
+There are no emails or passwords.
 
-- **Add a device:** on a signed-in device, open *Add a device* and scan its QR code (5 minutes, works once).
-- **Invite someone:** the owner makes an invite QR or link (7 days, works once); they pick their name.
-- **Lost every device:** run `docker compose exec api node dist/cli.js pair` on the server for a new code.
-  Having access to the server is what makes you the owner.
+- **New phone, or signed out:** run `docker compose exec api node dist/cli.js pair` on the server and
+  scan the new code (15 minutes, works once). The previous phone is signed out.
+- Having access to the server is what proves it's yours. Keep your phone's screen lock on.
 
 Set `APP_URL` in `.env` to the address your phone uses (for example your Tailscale HTTPS name) so the
-QR codes point there. Keep your phone's screen lock on: a signed-in phone is the key.
+QR codes point there.
+
+Want your own? Clone the repo and run it on your own server: each install is fully separate.
 
 ## Development
 

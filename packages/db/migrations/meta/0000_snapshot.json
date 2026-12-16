@@ -1,5 +1,5 @@
 {
-  "id": "cc001254-a416-4bf1-8810-d34bb67d45b7",
+  "id": "2f029086-c144-4bed-9a5f-96fdb7348ad9",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -1152,25 +1152,6 @@
           "primaryKey": false,
           "notNull": true
         },
-        "user_id": {
-          "name": "user_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "role": {
-          "name": "role",
-          "type": "user_role",
-          "typeSchema": "public",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_by": {
-          "name": "created_by",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
         "expires_at": {
           "name": "expires_at",
           "type": "timestamp with time zone",
@@ -1192,34 +1173,7 @@
         }
       },
       "indexes": {},
-      "foreignKeys": {
-        "pairing_tokens_user_id_users_id_fk": {
-          "name": "pairing_tokens_user_id_users_id_fk",
-          "tableFrom": "pairing_tokens",
-          "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "pairing_tokens_created_by_users_id_fk": {
-          "name": "pairing_tokens_created_by_users_id_fk",
-          "tableFrom": "pairing_tokens",
-          "tableTo": "users",
-          "columnsFrom": [
-            "created_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
+      "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "pairing_tokens_token_hash_unique": {
@@ -2188,14 +2142,6 @@
           "primaryKey": false,
           "notNull": true
         },
-        "role": {
-          "name": "role",
-          "type": "user_role",
-          "typeSchema": "public",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'athlete'"
-        },
         "timezone": {
           "name": "timezone",
           "type": "text",
@@ -2375,8 +2321,6 @@
       "schema": "public",
       "values": [
         "setup",
-        "device",
-        "invite",
         "recovery"
       ]
     },
@@ -2397,15 +2341,6 @@
         "followup_am",
         "followup_pm",
         "custom"
-      ]
-    },
-    "public.user_role": {
-      "name": "user_role",
-      "schema": "public",
-      "values": [
-        "owner",
-        "athlete",
-        "coach"
       ]
     }
   },

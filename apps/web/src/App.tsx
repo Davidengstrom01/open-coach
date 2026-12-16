@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import QRCode from "qrcode";
 import { api, errorText, type User } from "./api.ts";
 
 type Boot = { kind: "loading" } | { kind: "welcome"; needsSetup: boolean } | { kind: "home"; user: User } | { kind: "offline" };
@@ -98,7 +97,7 @@ function Welcome({ needsSetup, onDone }: { needsSetup: boolean; onDone: (u: User
     return v.includes("#") ? v.slice(v.indexOf("#") + 1) : v;
   };
   return (
-    <Page title={needsSetup ? "Connect your phone" : "Add this device"}>
+    <Page title={needsSetup ? "Connect your phone" : "Sign in this phone"}>
       <form
         className="card"
         onSubmit={(e) => {
@@ -109,7 +108,7 @@ function Welcome({ needsSetup, onDone }: { needsSetup: boolean; onDone: (u: User
         {needsSetup ? (
           <p>Your server printed a QR code when it started. Scan it with your phone's camera, or paste the code or link here. Missing it? Run <code>docker compose logs api</code> on the server.</p>
         ) : (
-          <p>On a device that's already signed in, choose <strong>Add a device</strong> and scan the QR code. Or paste the code here. Lost every device? Run <code>docker compose exec api node dist/cli.js pair</code> on the server.</p>
+          <p>To sign this phone in, run <code>docker compose exec api node dist/cli.js pair</code> on your server and scan the QR code, or paste the code here. Your previous phone will be signed out.</p>
         )}
         <Field label="Code or link" value={code} onChange={setCode} autoComplete="off" />
         <button>Continue</button>
@@ -120,7 +119,7 @@ function Welcome({ needsSetup, onDone }: { needsSetup: boolean; onDone: (u: User
 
 /** Claim a pairing code; asks for a name when it creates a new person. */
 function Pair({ token, onDone }: { token: string; onDone: (u: User) => void }) {
-  const [info, setInfo] = useState<{ purpose: string; needsName: boolean } | null>(null);
+  const [info, setInfo] = useState<{ needsName: boolean } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [name, setName] = useState("");
   const claim = useSubmit(
@@ -134,7 +133,7 @@ function Pair({ token, onDone }: { token: string; onDone: (u: User) => void }) {
     // A code works once: never claim it twice (StrictMode runs effects twice in dev).
     if (started.current) return;
     started.current = true;
-    api<{ purpose: string; needsName: boolean }>("/api/pair/inspect", { token })
+    api<{ needsName: boolean }>("/api/pair/inspect", { token })
       .then((i) => {
         setInfo(i);
         if (!i.needsName) return api<{ user: User }>("/api/pair/claim", { token }).then((r) => done.current(r.user));
@@ -151,9 +150,9 @@ function Pair({ token, onDone }: { token: string; onDone: (u: User) => void }) {
     );
   if (!info?.needsName) return <Page title="Signing in"><p>One moment…</p></Page>;
   return (
-    <Page title={info.purpose === "setup" ? "Welcome to open-coach" : "You're invited"}>
+    <Page title="Welcome to open-coach">
       <form className="card" onSubmit={claim.submit}>
-        <p>{info.purpose === "setup" ? "This phone becomes the owner of your server." : "You get your own account; your goals and data are private to you."} What should the coach call you?</p>
+        <p>This phone is now paired with your server. What should the coach call you?</p>
         <Field label="Your name" value={name} onChange={setName} autoComplete="given-name" />
         {claim.error && <span className="error" role="alert">{claim.error}</span>}
         <button disabled={claim.busy}>Start</button>
@@ -162,139 +161,27 @@ function Pair({ token, onDone }: { token: string; onDone: (u: User) => void }) {
   );
 }
 
-function useQr(text: string | null) {
-  const [src, setSrc] = useState<string | null>(null);
-  useEffect(() => {
-    if (!text) return setSrc(null);
-    QRCode.toDataURL(text, { margin: 1, width: 480 }).then(setSrc);
-  }, [text]);
-  return src;
-}
-
 function Home({ user, onSignOut }: { user: User; onSignOut: () => void }) {
   return (
     <Page title={`Hi, ${user.displayName}`}>
       <div className="card">
         <h2>Coach</h2>
-        <p>The coach chat arrives in the next phase. Your account and devices are ready.</p>
+        <p>The coach chat arrives in the next phase. This phone is paired with your server.</p>
       </div>
-      <AddDevice />
-      <Devices />
-      {user.role === "owner" && <Invite />}
-      <button
-        className="secondary"
-        onClick={async () => {
-          await api("/api/auth/logout", {});
-          onSignOut();
-        }}
-      >
-        Sign out
-      </button>
+      <div className="card">
+        <h2>This phone</h2>
+        <p>Signing out means pairing again with a code from the server: run <code>docker compose exec api node dist/cli.js pair</code>.</p>
+        <button
+          className="secondary"
+          onClick={async () => {
+            if (!confirm("Sign out? You'll need a new code from the server to sign in again.")) return;
+            await api("/api/auth/logout", {});
+            onSignOut();
+          }}
+        >
+          Sign out
+        </button>
+      </div>
     </Page>
-  );
-}
-
-function AddDevice() {
-  const [link, setLink] = useState<{ url: string; expiresAt: string } | null>(null);
-  const qr = useQr(link?.url ?? null);
-  const { submit, error, busy } = useSubmit(
-    () => api<{ path: string; expiresAt: string }>("/api/auth/pair", {}),
-    (r) => setLink({ url: window.location.origin + r.path, expiresAt: r.expiresAt }),
-  );
-  return (
-    <div className="card">
-      <h2>Add a device</h2>
-      <p>Scan the code with your phone's camera to sign it in. The code works once and expires in 5 minutes.</p>
-      {link && qr && (
-        <>
-          <img className="qr" src={qr} alt="QR code that signs a new device in" />
-          <small>Expires at {new Date(link.expiresAt).toLocaleTimeString()}</small>
-        </>
-      )}
-      {error && <span className="error" role="alert">{error}</span>}
-      <button onClick={() => void submit()} disabled={busy}>{link ? "Make a new code" : "Show QR code"}</button>
-    </div>
-  );
-}
-
-interface Device {
-  id: string;
-  userAgent: string | null;
-  createdAt: string;
-  current: boolean;
-}
-
-function deviceName(ua: string | null) {
-  if (!ua) return "Unknown device";
-  if (/iPhone/.test(ua)) return "iPhone";
-  if (/iPad/.test(ua)) return "iPad";
-  if (/Android/.test(ua)) return "Android";
-  if (/Mac OS X/.test(ua)) return "Mac";
-  if (/Windows/.test(ua)) return "Windows";
-  if (/Linux/.test(ua)) return "Linux";
-  return "Browser";
-}
-
-function Devices() {
-  const [devices, setDevices] = useState<Device[] | null>(null);
-  const load = useCallback(() => {
-    api<{ devices: Device[] }>("/api/auth/devices").then((r) => setDevices(r.devices));
-  }, []);
-  useEffect(load, [load]);
-  return (
-    <div className="card">
-      <h2>Signed-in devices</h2>
-      <div className="list">
-        {devices?.map((d) => (
-          <div key={d.id} className="row">
-            <span>
-              {deviceName(d.userAgent)}
-              {d.current && " (this device)"}
-              <br />
-              <small>Since {new Date(d.createdAt).toLocaleDateString()}</small>
-            </span>
-            {!d.current && (
-              <button
-                className="secondary"
-                aria-label={`Sign out ${deviceName(d.userAgent)}`}
-                onClick={async () => {
-                  await api(`/api/auth/devices/${encodeURIComponent(d.id)}`, undefined, "DELETE");
-                  load();
-                }}
-              >
-                Sign out
-              </button>
-            )}
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-function Invite() {
-  const [url, setUrl] = useState<string | null>(null);
-  const { submit, error, busy } = useSubmit(
-    () => api<{ path: string }>("/api/invites", { role: "athlete" }),
-    (r) => setUrl(window.location.origin + r.path),
-  );
-  return (
-    <div className="card">
-      <h2>Invite someone</h2>
-      <p>They scan the code or open the link, then pick their name. Each person gets private data. Works once, expires in 7 days.</p>
-      {url && <InviteQr url={url} />}
-      {error && <span className="error" role="alert">{error}</span>}
-      <button className="secondary" onClick={() => void submit()} disabled={busy}>Make invite link</button>
-    </div>
-  );
-}
-
-function InviteQr({ url }: { url: string }) {
-  const qr = useQr(url);
-  return (
-    <>
-      {qr && <img className="qr" src={qr} alt="QR code that invites a new person" />}
-      <span className="mono">{url}</span>
-    </>
   );
 }

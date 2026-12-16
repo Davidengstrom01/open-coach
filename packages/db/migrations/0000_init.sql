@@ -4,10 +4,9 @@ CREATE TYPE "public"."goal_status" AS ENUM('active', 'achieved', 'dropped');--> 
 CREATE TYPE "public"."memory_category" AS ENUM('health', 'preference', 'schedule', 'equipment', 'other');--> statement-breakpoint
 CREATE TYPE "public"."message_kind" AS ENUM('chat', 'followup_am', 'followup_pm', 'reminder', 'receipt');--> statement-breakpoint
 CREATE TYPE "public"."message_role" AS ENUM('user', 'assistant', 'tool', 'event');--> statement-breakpoint
-CREATE TYPE "public"."pairing_purpose" AS ENUM('setup', 'device', 'invite', 'recovery');--> statement-breakpoint
+CREATE TYPE "public"."pairing_purpose" AS ENUM('setup', 'recovery');--> statement-breakpoint
 CREATE TYPE "public"."planned_status" AS ENUM('planned', 'done', 'skipped', 'moved');--> statement-breakpoint
 CREATE TYPE "public"."reminder_kind" AS ENUM('followup_am', 'followup_pm', 'custom');--> statement-breakpoint
-CREATE TYPE "public"."user_role" AS ENUM('owner', 'athlete', 'coach');--> statement-breakpoint
 CREATE TABLE "ai_providers" (
 	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
 	"kind" "ai_provider_kind" NOT NULL,
@@ -148,9 +147,6 @@ CREATE TABLE "pairing_tokens" (
 	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
 	"purpose" "pairing_purpose" NOT NULL,
 	"token_hash" text NOT NULL,
-	"user_id" uuid,
-	"role" "user_role",
-	"created_by" uuid,
 	"expires_at" timestamp with time zone NOT NULL,
 	"used_at" timestamp with time zone,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
@@ -269,7 +265,6 @@ CREATE TABLE "training_sessions" (
 CREATE TABLE "users" (
 	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
 	"display_name" text NOT NULL,
-	"role" "user_role" DEFAULT 'athlete' NOT NULL,
 	"timezone" text DEFAULT 'UTC' NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
@@ -294,8 +289,6 @@ ALTER TABLE "memories" ADD CONSTRAINT "memories_user_id_users_id_fk" FOREIGN KEY
 ALTER TABLE "memories" ADD CONSTRAINT "memories_source_message_id_messages_id_fk" FOREIGN KEY ("source_message_id") REFERENCES "public"."messages"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "messages" ADD CONSTRAINT "messages_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "nutrition_targets" ADD CONSTRAINT "nutrition_targets_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "pairing_tokens" ADD CONSTRAINT "pairing_tokens_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "pairing_tokens" ADD CONSTRAINT "pairing_tokens_created_by_users_id_fk" FOREIGN KEY ("created_by") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "planned_sessions" ADD CONSTRAINT "planned_sessions_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "planned_sessions" ADD CONSTRAINT "planned_sessions_plan_id_plans_id_fk" FOREIGN KEY ("plan_id") REFERENCES "public"."plans"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "plans" ADD CONSTRAINT "plans_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
