@@ -14,7 +14,7 @@ the app plans training, logs diet and pulls Garmin health data to show progress.
 On any Linux machine with Docker:
 
 ```sh
-git clone <this repo> open-coach && cd open-coach
+git clone https://github.com/Davidengstrom01/open-coach.git && cd open-coach
 ./scripts/install.sh
 ```
 
