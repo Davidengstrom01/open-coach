@@ -1,0 +1,24 @@
+# dependencies and builds
+node_modules/
+dist/
+*.tsbuildinfo
+
+# secrets: never commit
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+secrets/
+
+# local data
+data/
+backups/
+*.sqlite
+*.xlsx
+!fixtures/**/*.xlsx
+
+# editor / OS
+.DS_Store
+.vscode/
+.idea/

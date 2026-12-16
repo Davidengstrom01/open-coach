@@ -1,0 +1,9 @@
+{
+  "name": "open-coach",
+  "short_name": "Coach",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#111827",
+  "theme_color": "#111827",
+  "icons": []
+}

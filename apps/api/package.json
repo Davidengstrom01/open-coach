@@ -1,0 +1,21 @@
+{
+  "name": "@open-coach/api",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch --conditions=source src/index.ts",
+    "build": "tsc -p .",
+    "start": "node dist/index.js",
+    "typecheck": "tsc -p . --noEmit"
+  },
+  "dependencies": {
+    "@open-coach/db": "workspace:*",
+    "@open-coach/shared": "workspace:*",
+    "fastify": "^5.12.9"
+  },
+  "devDependencies": {
+    "tsx": "^4.23.16",
+    "typescript": "^7.0.2"
+  }
+}
