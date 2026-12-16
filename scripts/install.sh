@@ -75,7 +75,10 @@ set_env() { # set_env KEY VALUE (adds or replaces)
   awk -v k="$1" -v v="$2" 'BEGIN{d=0} index($0, k"=")==1 {print k"="v; d=1; next} {print} END{if(!d) print k"="v}' "$ENV" >"$tmp"
   cat "$tmp" >"$ENV"; rm -f "$tmp"
 }
-port_free() { ! ss -ltn 2>/dev/null | awk '{print $4}' | grep -Eq "[:.]$1\$"; }
+port_free() { # free if nothing listens on it and no Docker container publishes it (Docker may not show in ss)
+  ! ss -ltn 2>/dev/null | awk '{print $4}' | grep -Eq "[:.]$1\$" &&
+    ! docker ps --format '{{.Ports}}' 2>/dev/null | tr ',' '\n' | grep -Eq "[:.]$1->"
+}
 free_port() { # free_port start
   local p=$1
   while ! port_free "$p"; do p=$((p + 1)); done
