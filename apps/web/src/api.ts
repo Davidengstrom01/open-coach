@@ -1,9 +1,7 @@
 export interface User {
   id: string;
-  email: string;
   displayName: string;
   role: "owner" | "athlete" | "coach";
-  totpEnabled: boolean;
 }
 
 export class ApiError extends Error {
@@ -28,12 +26,9 @@ export async function api<T>(path: string, body?: unknown, method = body === und
 }
 
 const messages: Record<string, string> = {
-  bad_credentials: "Wrong email or password.",
-  bad_totp: "That code didn't match. Try the newest one from your app.",
-  bad_setup_code: "That setup code is wrong. Copy it from the server log.",
-  invalid_or_expired: "This link has expired or was already used. Make a new one.",
-  email_taken: "There is already an account with that email.",
-  already_set_up: "This server already has an owner. Sign in instead.",
+  invalid_or_expired: "This code has expired or was already used. Make a new one.",
+  name_required: "Enter your name.",
+  already_set_up: "This server already has an owner. Ask them for an invite.",
 };
 
 export function errorText(e: unknown): string {

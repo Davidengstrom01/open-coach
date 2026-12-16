@@ -3,14 +3,12 @@ import rateLimit from "@fastify/rate-limit";
 import Fastify from "fastify";
 import type { Db } from "@open-coach/db";
 import type { HealthCheck } from "@open-coach/shared";
-import { authRoutes, type AuthDeps } from "./auth/routes.js";
+import { authRoutes } from "./auth/routes.js";
 import type { Encryptor } from "./lib/crypto.js";
 
 export interface AppOptions {
   db: Db;
   enc: Encryptor;
-  setupCode: AuthDeps["setupCode"];
-  clearSetupCode: AuthDeps["clearSetupCode"];
   cookieSecure?: boolean;
   logger?: boolean;
 }
@@ -33,13 +31,7 @@ export async function buildApp(opts: AppOptions) {
     return { ok: true, version: "0.0.0" };
   });
 
-  await authRoutes(app, {
-    db: opts.db,
-    enc: opts.enc,
-    setupCode: opts.setupCode,
-    clearSetupCode: opts.clearSetupCode,
-    cookieSecure: opts.cookieSecure ?? true,
-  });
+  await authRoutes(app, { db: opts.db, cookieSecure: opts.cookieSecure ?? true });
 
   return app;
 }

@@ -40,12 +40,7 @@ export const userRole = pgEnum("user_role", ["owner", "athlete", "coach"]);
 
 export const users = pgTable("users", {
   id: id(),
-  email: text("email").notNull().unique(),
   displayName: text("display_name").notNull(),
-  passwordHash: text("password_hash").notNull(),
-  /** TOTP secret, encrypted with APP_ENCRYPTION_KEY. */
-  totpSecretEnc: text("totp_secret_enc"),
-  totpEnabled: boolean("totp_enabled").notNull().default(false),
   role: userRole("role").notNull().default("athlete"),
   timezone: text("timezone").notNull().default("UTC"),
   createdAt: createdAt(),
@@ -64,17 +59,6 @@ export const authSessions = pgTable(
   },
   (t) => [index("auth_sessions_user_idx").on(t.userId)],
 );
-
-/** Reserved for passkeys (Phase 2 of sign-in). */
-export const passkeys = pgTable("passkeys", {
-  id: id(),
-  userId: userId(),
-  credentialId: text("credential_id").notNull().unique(),
-  publicKey: text("public_key").notNull(),
-  counter: integer("counter").notNull().default(0),
-  name: text("name"),
-  createdAt: createdAt(),
-});
 
 // ---------- Profile, goals, settings ----------
 
@@ -449,20 +433,22 @@ export const auditLog = pgTable(
   (t) => [index("audit_log_user_created_idx").on(t.userId, t.createdAt)],
 );
 
-// ---------- One-time tokens (setup, invites, device pairing) ----------
+// ---------- Pairing (the only way in: no email or passwords) ----------
 
-export const oneTimeTokenKind = pgEnum("one_time_token_kind", ["invite", "pair"]);
+export const pairingPurpose = pgEnum("pairing_purpose", ["setup", "device", "invite", "recovery"]);
 
-export const oneTimeTokens = pgTable("one_time_tokens", {
+/**
+ * One-time codes, shown as a QR code or link. Claiming one signs the device in.
+ * With userId set, the device signs in as that user; without, a new user is created with `role`.
+ */
+export const pairingTokens = pgTable("pairing_tokens", {
   id: id(),
-  kind: oneTimeTokenKind("kind").notNull(),
+  purpose: pairingPurpose("purpose").notNull(),
   /** SHA-256 of the token; the token itself is shown once. */
   tokenHash: text("token_hash").notNull().unique(),
-  /** For "pair": the user the new device signs in as. */
   userId: uuid("user_id").references(() => users.id, { onDelete: "cascade" }),
-  createdBy: uuid("created_by").references(() => users.id, { onDelete: "cascade" }),
-  /** For "invite": the role the new user gets. */
   role: userRole("role"),
+  createdBy: uuid("created_by").references(() => users.id, { onDelete: "cascade" }),
   expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
   usedAt: timestamp("used_at", { withTimezone: true }),
   createdAt: createdAt(),

@@ -4,9 +4,10 @@ import { randomToken, sha256 } from "../lib/crypto.js";
 
 export const SESSION_COOKIE = "oc_session";
 const DAY = 24 * 60 * 60 * 1000;
-export const SESSION_TTL_MS = 90 * DAY;
+/** No password to fall back on, so device sessions are long and renew on use. */
+export const SESSION_TTL_MS = 180 * DAY;
 /** Extend a session when it has less than this left, so active devices stay signed in. */
-const RENEW_BELOW_MS = 60 * DAY;
+const RENEW_BELOW_MS = 150 * DAY;
 
 export type SessionUser = typeof users.$inferSelect;
 

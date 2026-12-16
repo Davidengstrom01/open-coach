@@ -16,7 +16,17 @@ cp .env.example .env   # fill in the values
 docker compose up -d
 ```
 
-Open `https://<APP_DOMAIN>`, create the owner account and add an AI provider key in settings.
+On first start the server prints a QR code (`docker compose logs api`). Scan it with your phone,
+enter your name, and that phone is the owner. There are no emails or passwords: devices sign in
+with one-time QR codes.
+
+- **Add a device:** on a signed-in device, open *Add a device* and scan its QR code (5 minutes, works once).
+- **Invite someone:** the owner makes an invite QR or link (7 days, works once); they pick their name.
+- **Lost every device:** run `docker compose exec api node dist/cli.js pair` on the server for a new code.
+  Having access to the server is what makes you the owner.
+
+Set `APP_URL` in `.env` to the address your phone uses (for example your Tailscale HTTPS name) so the
+QR codes point there. Keep your phone's screen lock on: a signed-in phone is the key.
 
 ## Development
 

@@ -1,5 +1,5 @@
 {
-  "id": "4656ad46-3cc5-46ae-b915-11954db7dafc",
+  "id": "cc001254-a416-4bf1-8810-d34bb67d45b7",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -1128,8 +1128,8 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.passkeys": {
-      "name": "passkeys",
+    "public.pairing_tokens": {
+      "name": "pairing_tokens",
       "schema": "",
       "columns": {
         "id": {
@@ -1139,34 +1139,47 @@
           "notNull": true,
           "default": "gen_random_uuid()"
         },
+        "purpose": {
+          "name": "purpose",
+          "type": "pairing_purpose",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "token_hash": {
+          "name": "token_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
         "user_id": {
           "name": "user_id",
           "type": "uuid",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
-        "credential_id": {
-          "name": "credential_id",
-          "type": "text",
+        "role": {
+          "name": "role",
+          "type": "user_role",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": true
         },
-        "public_key": {
-          "name": "public_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "counter": {
-          "name": "counter",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "name": {
-          "name": "name",
-          "type": "text",
+        "used_at": {
+          "name": "used_at",
+          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
         },
@@ -1180,12 +1193,25 @@
       },
       "indexes": {},
       "foreignKeys": {
-        "passkeys_user_id_users_id_fk": {
-          "name": "passkeys_user_id_users_id_fk",
-          "tableFrom": "passkeys",
+        "pairing_tokens_user_id_users_id_fk": {
+          "name": "pairing_tokens_user_id_users_id_fk",
+          "tableFrom": "pairing_tokens",
           "tableTo": "users",
           "columnsFrom": [
             "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "pairing_tokens_created_by_users_id_fk": {
+          "name": "pairing_tokens_created_by_users_id_fk",
+          "tableFrom": "pairing_tokens",
+          "tableTo": "users",
+          "columnsFrom": [
+            "created_by"
           ],
           "columnsTo": [
             "id"
@@ -1196,11 +1222,11 @@
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
-        "passkeys_credential_id_unique": {
-          "name": "passkeys_credential_id_unique",
+        "pairing_tokens_token_hash_unique": {
+          "name": "pairing_tokens_token_hash_unique",
           "nullsNotDistinct": false,
           "columns": [
-            "credential_id"
+            "token_hash"
           ]
         }
       },
@@ -2156,36 +2182,11 @@
           "notNull": true,
           "default": "gen_random_uuid()"
         },
-        "email": {
-          "name": "email",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
         "display_name": {
           "name": "display_name",
           "type": "text",
           "primaryKey": false,
           "notNull": true
-        },
-        "password_hash": {
-          "name": "password_hash",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "totp_secret_enc": {
-          "name": "totp_secret_enc",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "totp_enabled": {
-          "name": "totp_enabled",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
         },
         "role": {
           "name": "role",
@@ -2220,15 +2221,7 @@
       "indexes": {},
       "foreignKeys": {},
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "users_email_unique": {
-          "name": "users_email_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "email"
-          ]
-        }
-      },
+      "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
       "isRLSEnabled": false
@@ -2375,6 +2368,16 @@
         "assistant",
         "tool",
         "event"
+      ]
+    },
+    "public.pairing_purpose": {
+      "name": "pairing_purpose",
+      "schema": "public",
+      "values": [
+        "setup",
+        "device",
+        "invite",
+        "recovery"
       ]
     },
     "public.planned_status": {
