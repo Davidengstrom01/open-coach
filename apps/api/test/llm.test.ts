@@ -137,3 +137,20 @@ describe("Gemini (OpenAI-compatible endpoint)", () => {
     expect(seen[0].body.tools.length).toBeGreaterThan(10);
   });
 });
+
+describe("provider errors", () => {
+  it("says when the account is out of credits", async () => {
+    script = []; // the mock answers 500 when the script is empty, so set a 402 by hand below
+    const { LlmError } = await import("../src/coach/llm.js");
+    const srv = createServer((_q, r) => {
+      r.writeHead(402, { "content-type": "application/json" });
+      r.end(JSON.stringify([{ error: { code: 402, message: "Your prepayment credits are depleted." } }]));
+    });
+    await new Promise<void>((ok) => srv.listen(0, "127.0.0.1", ok));
+    const url = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
+    const err = await runTurn({ kind: "gemini", model: "gemini-2.5-flash", apiKey: "k", baseUrl: url }, ctx, "hi", exec).catch((e) => e);
+    srv.close();
+    expect(err).toBeInstanceOf(LlmError);
+    expect(err.code).toBe("ai_no_credits");
+  });
+});

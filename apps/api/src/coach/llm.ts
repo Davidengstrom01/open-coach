@@ -26,7 +26,7 @@ export interface TurnResult {
 export type RunTurn = (cfg: LlmConfig, ctx: CoachContext, userText: string, exec: ExecuteTool) => Promise<TurnResult>;
 
 export class LlmError extends Error {
-  constructor(public code: "ai_bad_key" | "ai_rate_limited" | "ai_unreachable" | "ai_error", detail?: string) {
+  constructor(public code: "ai_bad_key" | "ai_no_credits" | "ai_rate_limited" | "ai_unreachable" | "ai_error", detail?: string) {
     super(detail ?? code);
   }
 }
@@ -165,6 +165,12 @@ function toLlmError(err: unknown): Error {
   if (err instanceof LlmError) return err;
   if (err instanceof Anthropic.AuthenticationError || err instanceof Anthropic.PermissionDeniedError) return new LlmError("ai_bad_key");
   if (err instanceof OpenAI.AuthenticationError || err instanceof OpenAI.PermissionDeniedError) return new LlmError("ai_bad_key");
+  // Out of credits: Gemini/OpenAI answer 402 or a quota message, Anthropic a 400 about the credit balance.
+  const status = (err as { status?: number }).status;
+  const message = (err as Error).message ?? "";
+  if ((err instanceof Anthropic.APIError || err instanceof OpenAI.APIError) && (status === 402 || /credit balance is too low|credits are depleted|insufficient_quota|billing/i.test(message))) {
+    return new LlmError("ai_no_credits", message);
+  }
   if (err instanceof Anthropic.RateLimitError || err instanceof OpenAI.RateLimitError) return new LlmError("ai_rate_limited");
   if (err instanceof Anthropic.APIConnectionError || err instanceof OpenAI.APIConnectionError) return new LlmError("ai_unreachable");
   if (err instanceof Anthropic.APIError || err instanceof OpenAI.APIError) return new LlmError("ai_error", (err as Error).message);
