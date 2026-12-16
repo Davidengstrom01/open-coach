@@ -43,6 +43,16 @@ services:
       - caddy-data:/data
     depends_on: [api]
 
+  # Optional local AI: COMPOSE_PROFILES=ollama (scripts/install.sh --with-ollama).
+  # Only reachable by the api inside this Docker network; never published.
+  ollama:
+    image: ollama/ollama:latest
+    profiles: ["ollama"]
+    restart: unless-stopped
+    volumes:
+      - ollama-data:/root/.ollama
+
 volumes:
   db-data:
   caddy-data:
+  ollama-data:

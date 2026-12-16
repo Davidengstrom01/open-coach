@@ -5,14 +5,16 @@
 #   ./scripts/install.sh --yes           # no questions, defaults only
 #   ./scripts/install.sh --domain coach.example.com   # public HTTPS on your own domain
 #   ./scripts/install.sh --no-tailscale  # local only (http://127.0.0.1:<port>), for testing
+#   ./scripts/install.sh --with-ollama   # also run a local AI model on this server (no API key)
 #
 # Other options: --http-port N  --https-port N (Tailscale port, default 8443)
+#                --ollama-model NAME (default qwen2.5:7b, about 5 GB download, needs ~8 GB RAM)
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 ROOT=$(pwd)
 
-YES=0 DOMAIN="" USE_TS=auto HTTP_PORT="" TS_PORT=8443
+YES=0 DOMAIN="" USE_TS=auto HTTP_PORT="" TS_PORT=8443 OLLAMA=0 OLLAMA_MODEL_ARG=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --yes|-y) YES=1 ;;
@@ -20,6 +22,8 @@ while [ $# -gt 0 ]; do
     --no-tailscale) USE_TS=no ;;
     --http-port) HTTP_PORT=${2:?}; shift ;;
     --https-port) TS_PORT=${2:?}; shift ;;
+    --with-ollama) OLLAMA=1 ;;
+    --ollama-model) OLLAMA=1; OLLAMA_MODEL_ARG=${2:?}; shift ;;
     -h|--help) sed -n '2,10p' "$0"; exit 0 ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
   esac
@@ -134,6 +138,17 @@ else
   info "local only: http://127.0.0.1:$HTTP_PORT (phones can't reach this; use Tailscale or --domain)"
 fi
 
+# Optional local AI with Ollama. Once on, it stays on when the installer runs again.
+if [ "$OLLAMA" = 1 ] || [ "$(get_env COMPOSE_PROFILES)" = ollama ]; then
+  OLLAMA=1
+  set_env COMPOSE_PROFILES ollama
+  set_env OLLAMA_URL http://ollama:11434/v1
+  OLLAMA_MODEL=${OLLAMA_MODEL_ARG:-$(get_env OLLAMA_MODEL)}
+  OLLAMA_MODEL=${OLLAMA_MODEL:-qwen2.5:7b}
+  set_env OLLAMA_MODEL "$OLLAMA_MODEL"
+  info "local AI: Ollama with $OLLAMA_MODEL (runs on this server, no API key)"
+fi
+
 # ---------- 3. Start ----------
 bold "3/5 Building and starting (first time takes a few minutes)"
 BUILD_LOG=$(mktemp)
@@ -164,6 +179,15 @@ if [ "$MODE" = tailscale ]; then
     info "couldn't run tailscale serve as $USER. Run this once, then you're set:"
     info "  sudo tailscale serve --bg --https=$TS_PORT http://127.0.0.1:$HTTP_PORT"
     info "(Also check HTTPS certificates are on: Tailscale admin console -> DNS.)"
+  fi
+fi
+
+if [ "$OLLAMA" = 1 ]; then
+  info "downloading $OLLAMA_MODEL for Ollama (first time can take a while)..."
+  if docker compose exec -T ollama ollama pull "$OLLAMA_MODEL" >/dev/null 2>&1; then
+    info "model ready"
+  else
+    info "couldn't download $OLLAMA_MODEL now. Try later: docker compose exec ollama ollama pull $OLLAMA_MODEL"
   fi
 fi
 

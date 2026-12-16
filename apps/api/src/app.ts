@@ -3,6 +3,8 @@ import rateLimit from "@fastify/rate-limit";
 import Fastify from "fastify";
 import type { Db } from "@open-coach/db";
 import type { HealthCheck } from "@open-coach/shared";
+import { listModels as realListModels, type ProviderConfig } from "./ai/providers.js";
+import { aiRoutes } from "./ai/routes.js";
 import { authRoutes } from "./auth/routes.js";
 import type { Encryptor } from "./lib/crypto.js";
 
@@ -11,6 +13,8 @@ export interface AppOptions {
   enc: Encryptor;
   cookieSecure?: boolean;
   logger?: boolean;
+  /** Injected in tests so no real provider is called. */
+  listModels?: (cfg: ProviderConfig) => Promise<string[]>;
 }
 
 export async function buildApp(opts: AppOptions) {
@@ -32,6 +36,7 @@ export async function buildApp(opts: AppOptions) {
   });
 
   await authRoutes(app, { db: opts.db, cookieSecure: opts.cookieSecure ?? true });
+  await aiRoutes(app, { db: opts.db, enc: opts.enc, listModels: opts.listModels ?? realListModels });
 
   return app;
 }

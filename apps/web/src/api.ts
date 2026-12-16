@@ -27,6 +27,14 @@ export async function api<T>(path: string, body?: unknown, method = body === und
 const messages: Record<string, string> = {
   invalid_or_expired: "This code has expired or was already used. Make a new one.",
   name_required: "Enter your name.",
+  bad_key: "That key didn't work. Check you copied all of it.",
+  unreachable: "Couldn't reach that AI server. Check the address and that it's running.",
+  no_models: "Connected, but the server has no models. For Ollama, pull one first.",
+  provider_error: "The AI service answered with an error. Try again in a moment.",
+  key_required: "Paste your API key.",
+  base_url_required: "Enter the server address.",
+  unknown_model: "That model isn't available. Pick one from the list.",
+  model_required: "Pick a model.",
 };
 
 export function errorText(e: unknown): string {

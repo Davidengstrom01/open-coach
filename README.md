@@ -35,6 +35,18 @@ There are no emails or passwords.
 - The phone stays signed in while you use it; after 14 days without use it needs a new code.
 - Having access to the server is what proves it's yours. Keep your phone's screen lock on.
 
+### Connecting an AI
+
+Right after pairing, the app asks which AI the coach should use. The key is checked, then stored
+encrypted on the server; the phone only ever sees its last 4 characters. Change it any time on the home screen.
+
+- **Claude** (recommended): defaults to the small, low-cost Claude Haiku 5.5; bigger models are in the list.
+- **ChatGPT**: an OpenAI API key.
+- **Ollama on this server**: install with `./scripts/install.sh --with-ollama` (optionally
+  `--ollama-model <name>`, default `qwen2.5:7b`, about a 5 GB download and ~8 GB RAM). Free and private;
+  slower and less capable than the hosted models.
+- **Other local model**: any OpenAI-compatible server address.
+
 ### Reaching it from your phone (Tailscale)
 
 The app is only reachable inside your tailnet; nothing is exposed to the internet.

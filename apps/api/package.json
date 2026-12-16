@@ -11,12 +11,14 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.21.0",
     "@fastify/cookie": "^11.1.5",
     "@fastify/rate-limit": "^11.3.0",
     "@open-coach/db": "workspace:*",
     "@open-coach/shared": "workspace:*",
     "drizzle-orm": "^0.45.4",
     "fastify": "^5.12.9",
+    "openai": "^7.74.1",
     "qrcode": "^1.5.4"
   },
   "devDependencies": {

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { api, errorText, type User } from "./api.ts";
+import { ConnectAI, type AiStatus } from "./ConnectAI.tsx";
 
 type Boot = { kind: "loading" } | { kind: "welcome"; needsSetup: boolean } | { kind: "home"; user: User } | { kind: "offline" };
 
@@ -162,11 +163,38 @@ function Pair({ token, onDone }: { token: string; onDone: (u: User) => void }) {
 }
 
 function Home({ user, onSignOut }: { user: User; onSignOut: () => void }) {
+  const [ai, setAi] = useState<AiStatus | null>(null);
+  const [changing, setChanging] = useState(false);
+  useEffect(() => {
+    api<AiStatus>("/api/ai/status").then(setAi);
+  }, []);
+
+  if (!ai) return <Page title="open-coach"><p>Loading…</p></Page>;
+  if (!ai.configured || changing)
+    return (
+      <ConnectAI
+        first={!ai.configured}
+        onDone={(s) => {
+          setAi(s);
+          setChanging(false);
+        }}
+      />
+    );
+
+  const p = ai.provider!;
   return (
     <Page title={`Hi, ${user.displayName}`}>
       <div className="card">
         <h2>Coach</h2>
-        <p>The coach chat arrives in the next phase. This phone is paired with your server.</p>
+        <p>The coach chat arrives next. Your phone and AI are connected.</p>
+      </div>
+      <div className="card">
+        <h2>AI</h2>
+        <p>
+          {p.label} · {p.model}
+          {p.keyHint && <> · key {p.keyHint}</>}
+        </p>
+        <button className="secondary" onClick={() => setChanging(true)}>Change</button>
       </div>
       <div className="card">
         <h2>This phone</h2>
