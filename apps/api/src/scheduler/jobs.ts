@@ -1,6 +1,7 @@
 import { and, eq, gte, lt } from "drizzle-orm";
 import { dailySummaries, garminAccounts, messages, reminders, users, type Db } from "@open-coach/db";
 import { runGarminSync } from "../garmin/sync.js";
+import { runFoodSync } from "../food/livsmedelsverket.js";
 import { buildContext } from "../coach/context.js";
 import type { RunTurn } from "../coach/llm.js";
 import { addDays } from "../coach/time.js";
@@ -147,6 +148,7 @@ export function startScheduler(deps: JobDeps): () => void {
       await runDueReminders(deps);
       await runGarminSyncs(deps);
       await runDailySummaries(deps);
+      void runFoodSync(deps.db, deps.log);
     } catch (err) {
       deps.log.warn({ err: (err as Error).message }, "scheduler tick failed");
     } finally {

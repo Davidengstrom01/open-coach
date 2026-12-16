@@ -268,6 +268,8 @@ export const meals = pgTable(
     carbsG: real("carbs_g"),
     fatG: real("fat_g"),
     source: entrySource("source").notNull().default("chat"),
+    /** Where the numbers came from: livsmedelsverket, label or estimate. */
+    nutritionSource: text("nutrition_source"),
     createdAt: createdAt(),
   },
   (t) => [index("meals_user_date_idx").on(t.userId, t.date)],
@@ -502,4 +504,30 @@ export const images = pgTable(
     createdAt: createdAt(),
   },
   (t) => [index("images_user_idx").on(t.userId)],
+);
+
+// ---------- Food database (Livsmedelsverket, shared by everyone on the server) ----------
+
+/** Foods from Livsmedelsverket's food composition database, values per 100 g. */
+export const foods = pgTable(
+  "foods",
+  {
+    id: integer("id").primaryKey(), // Livsmedelsverket's food number
+    nameSv: text("name_sv").notNull(),
+    nameEn: text("name_en"),
+    /** Lower-case "swedish name | english name", for fuzzy search. */
+    search: text("search").notNull(),
+    kcal: real("kcal"),
+    proteinG: real("protein_g"),
+    carbsG: real("carbs_g"),
+    fatG: real("fat_g"),
+    fiberG: real("fiber_g"),
+    sugarG: real("sugar_g"),
+    saltG: real("salt_g"),
+    alcoholG: real("alcohol_g"),
+    /** Livsmedelsverket's version stamp: only changed foods are fetched again. */
+    version: text("version").notNull(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index("foods_search_trgm_idx").using("gin", t.search.op("gin_trgm_ops"))],
 );

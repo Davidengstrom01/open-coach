@@ -239,7 +239,7 @@ export async function dashboardRoutes(app: FastifyInstance, deps: { db: Db }) {
       date: day,
       totals: { kcal: todays.reduce((a, r) => a + (r.kcal ?? 0), 0), proteinG: sum("proteinG"), carbsG: sum("carbsG"), fatG: sum("fatG"), waterMl: dayWater },
       usual,
-      meals: todays.map((r) => ({ id: r.id, at: r.eatenAt, name: r.name, description: r.description, kcal: r.kcal, proteinG: num(r.proteinG) })),
+      meals: todays.map((r) => ({ id: r.id, at: r.eatenAt, name: r.name, description: r.description, kcal: r.kcal, proteinG: num(r.proteinG), nutritionSource: r.nutritionSource })),
       days,
     };
   },

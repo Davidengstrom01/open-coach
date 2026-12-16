@@ -44,7 +44,7 @@ export function Dashboard({ area, onBack, onAsk }: { area: Area; onBack: () => v
       <div className="dash-body">
         {area === "training" && <Training />}
         {area === "strength" && <Strength />}
-        {area === "diet" && <Diet />}
+        {area === "diet" && <Diet onAsk={onAsk} />}
         {area === "health" && <Health />}
       </div>
       <div className="dash-ask">
@@ -381,7 +381,7 @@ interface DietData {
   usual: { mealId: string; name: string | null; description: string; kcal: number | null; proteinG: number | null; times: number }[];
   targets: { kcal: number | null; proteinG: number | null; carbsG: number | null; fatG: number | null; waterMl: number | null } | null;
   totals: { kcal: number; proteinG: number; carbsG: number; fatG: number; waterMl: number };
-  meals: { id: string; at: string; name: string | null; description: string; kcal: number | null; proteinG: number | null }[];
+  meals: { id: string; at: string; name: string | null; description: string; kcal: number | null; proteinG: number | null; nutritionSource: string | null }[];
   days: { date: string; kcal: number; proteinG: number; waterMl: number; activeKcal: number | null; logged: boolean }[];
 }
 
@@ -419,7 +419,52 @@ function QuickLog({ usual, onLogged }: { usual: DietData["usual"]; onLogged: () 
   );
 }
 
-function Diet() {
+interface FoodMatch { id: number; name: string; name_en: string | null; per_100g: { kcal: number | null; protein_g: number | null; carbs_g: number | null; fat_g: number | null } }
+
+const SOURCE: Record<string, string> = { livsmedelsverket: "Livsmedelsverket", label: "from label", estimate: "estimate" };
+
+/** Search Livsmedelsverket's food database; tapping a food starts a message to the coach. */
+function FoodLookup({ onAsk }: { onAsk: (draft: string) => void }) {
+  const [q, setQ] = useState("");
+  const [res, setRes] = useState<{ available: boolean; matches: FoodMatch[] } | null>(null);
+  useEffect(() => {
+    const term = q.trim();
+    if (term.length < 2) return setRes(null);
+    const t = setTimeout(() => {
+      api<{ available: boolean; matches: FoodMatch[] }>(`/api/foods?q=${encodeURIComponent(term)}`).then(setRes, () => setRes(null));
+    }, 250);
+    return () => clearTimeout(t);
+  }, [q]);
+  const r = (v: number | null) => (v == null ? "–" : String(Math.round(v)));
+  return (
+    <section className="card">
+      <h2>Look up food</h2>
+      <input className="search" type="search" placeholder="e.g. kvarg, ris kokt, banan" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search foods" />
+      {res && !res.available && <p className="muted small">The food database is still downloading. Try again in a minute.</p>}
+      {res?.available && res.matches.length === 0 && <p className="muted small">No match. Try a shorter or Swedish name; the coach can still estimate it.</p>}
+      {res?.matches.length ? (
+        <>
+          <ul className="list">
+            {res.matches.map((m) => (
+              <li key={m.id}>
+                <button className="list-row" onClick={() => onAsk(`I had 100 g ${m.name}`)}>
+                  <span className="list-main">
+                    <strong>{m.name}</strong>
+                    <span className="muted">{r(m.per_100g.protein_g)} g protein · {r(m.per_100g.carbs_g)} g carbs · {r(m.per_100g.fat_g)} g fat</span>
+                  </span>
+                  <span className="list-value">{r(m.per_100g.kcal)} kcal</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+          <p className="muted small">Per 100 g, from Livsmedelsverket. Tap one to log it with the coach.</p>
+        </>
+      ) : null}
+    </section>
+  );
+}
+
+function Diet({ onAsk }: { onAsk: (draft: string) => void }) {
   const [day, setDay] = useState<string | null>(null);
   const { data: d, error, reload } = useData<DietData>("diet", day ? `?date=${day}` : "");
   return (
@@ -443,6 +488,7 @@ function Diet() {
             </div>
 
             {isToday && <QuickLog usual={d!.usual} onLogged={reload} />}
+            {isToday && <FoodLookup onAsk={onAsk} />}
 
             <section className="card">
               <div className="row">
@@ -464,7 +510,7 @@ function Diet() {
                     <li key={m.id} className="list-row static">
                       <span className="list-main">
                         <strong>{m.name ? cap(m.name) : "Meal"}</strong>
-                        <span className="muted">{m.description}</span>
+                        <span className="muted">{m.description}{m.nutritionSource && SOURCE[m.nutritionSource] ? ` · ${SOURCE[m.nutritionSource]}` : ""}</span>
                       </span>
                       <span className="list-value">{m.kcal != null ? `${m.kcal} kcal` : ""}</span>
                     </li>

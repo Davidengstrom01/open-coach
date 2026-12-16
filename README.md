@@ -76,7 +76,15 @@ Garmin has no official API for personal use. The sync runs in a small internal P
 library) that only the app can reach. It can stop working when Garmin changes its sign-in; updating
 the library usually fixes it.
 
-### Meal photos
+### Food lookup
+
+The server downloads [Livsmedelsverket's food composition database](https://www.livsmedelsverket.se/en/about-us/open-data/food-composition-data/)
+(about 2,600 foods, mostly Swedish) on first start and refreshes it monthly. The coach looks foods up before logging a meal,
+so calories and macros come from real values per 100 g times your portion; receipts name the source
+(Livsmedelsverket, from label, or estimate). The Diet dashboard has a search box too. Lookups run on your
+server: what you eat is never sent anywhere. Set `FOOD_LOOKUP=off` in `.env` to skip the download.
+
+## Meal photos
 
 Tap the camera button in the chat, take or pick a photo (a meal, a package or a nutrition label), add
 a note if you like ("drank the whole bottle") and send. The coach names what it sees, the portion it

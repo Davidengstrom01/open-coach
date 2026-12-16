@@ -167,3 +167,5 @@ button.link { height: auto; padding: 4px 6px; background: transparent; color: va
 .photo-preview img { width: 56px; height: 56px; object-fit: cover; border-radius: 10px; }
 .photo-preview span { flex: 1; }
 .composer .camera { width: 44px; height: 44px; padding: 0; border-radius: 22px; flex: none; background: var(--card); color: var(--ink); border: 1px solid #d3d6d0; }
+
+.search { width: 100%; box-sizing: border-box; margin-bottom: 8px; }

@@ -22,6 +22,9 @@ import { garminDeps, runGarminSync } from "../garmin/sync.js";
 import { prepareWatchWorkout } from "../garmin/workouts.js";
 import { garminAccounts } from "@open-coach/db";
 import { addDays } from "./time.js";
+import { forPortion, hasFoods, searchFoods } from "../food/search.js";
+
+const SOURCE_LABEL: Record<string, string> = { livsmedelsverket: "Livsmedelsverket", label: "from label", estimate: "estimate" };
 
 export interface ToolContext {
   db: Db;
@@ -329,6 +332,11 @@ export const TOOLS: ToolDef[] = [
         carbs_g: num("Carbohydrates in grams", { minimum: 0, maximum: 2000 }),
         fat_g: num("Fat in grams", { minimum: 0, maximum: 1000 }),
         eaten_at: str("When, as ISO 8601 date-time; omit for now", { format: "date-time" }),
+        nutrition_source: {
+          type: "string",
+          enum: ["livsmedelsverket", "label", "estimate"],
+          description: "Where the numbers came from: livsmedelsverket (from lookup_food), label (read from a package), estimate",
+        },
       },
       additionalProperties: false,
     },
@@ -337,13 +345,75 @@ export const TOOLS: ToolDef[] = [
       const date = new Intl.DateTimeFormat("en-CA", { timeZone: ctx.tz }).format(eatenAt);
       const [row] = await ctx.db
         .insert(meals)
-        .values({ userId: ctx.userId, eatenAt, date, name: i.name, description: i.description, kcal: i.kcal != null ? Math.round(i.kcal) : null, proteinG: i.protein_g, carbsG: i.carbs_g, fatG: i.fat_g, source: "chat" })
+        .values({ userId: ctx.userId, eatenAt, date, name: i.name, description: i.description, kcal: i.kcal != null ? Math.round(i.kcal) : null, proteinG: i.protein_g, carbsG: i.carbs_g, fatG: i.fat_g, source: "chat", nutritionSource: i.nutrition_source ?? null })
         .returning();
       const auditId = await recordWrite(ctx.db, { userId: ctx.userId, tool: "log_meal", table: "meals", action: "create", before: null, after: row! });
       return {
         result: { logged: true, id: row!.id, date },
-        receipt: parts(`Logged ${i.name ?? "meal"}`, fmt(i.kcal, "kcal"), i.protein_g != null && `${Math.round(i.protein_g)} g protein`),
+        receipt: parts(
+          `Logged ${i.name ?? "meal"}`,
+          fmt(i.kcal, "kcal"),
+          i.protein_g != null && `${Math.round(i.protein_g)} g protein`,
+          SOURCE_LABEL[i.nutrition_source as string],
+        ),
         auditId,
+      };
+    },
+  },
+  {
+    name: "lookup_food",
+    description:
+      "Look up foods in Livsmedelsverket's food database (Swedish Food Agency, about 2,600 foods, values per 100 g). " +
+      "Use it before log_meal for ordinary foods and dishes. Send every item of the meal in one call, with grams you estimate from the description or photo. " +
+      "Search with short Swedish food names, e.g. 'kycklingfilé', 'ris kokt', 'kvarg', 'havregryn'. " +
+      "For each item you get up to 5 matches with values for the portion; the first is the best guess, but pick the one that fits (raw vs cooked, fat %).",
+    input_schema: {
+      type: "object",
+      required: ["items"],
+      properties: {
+        items: {
+          type: "array",
+          minItems: 1,
+          maxItems: 12,
+          items: {
+            type: "object",
+            required: ["query"],
+            properties: { query: str("Food name to search, short, preferably Swedish"), grams: num("Portion in grams", { minimum: 1, maximum: 5000 }) },
+            additionalProperties: false,
+          },
+        },
+      },
+      additionalProperties: false,
+    },
+    run: async (ctx, i) => {
+      const items = i.items as { query: string; grams?: number }[];
+      if (!(await hasFoods(ctx.db))) {
+        return { result: { available: false, note: "The food database hasn't been downloaded yet. Estimate the values and say they are estimates." } };
+      }
+      const total = { kcal: 0, protein_g: 0, carbs_g: 0, fat_g: 0 };
+      let found = 0;
+      const results = [];
+      for (const it of items) {
+        const matches = await searchFoods(ctx.db, it.query, 5);
+        const grams = it.grams ?? 100;
+        const shaped = matches.map((m) => ({ id: m.id, name: m.name, name_en: m.name_en, per_100g: m.per_100g, portion: forPortion(m.per_100g, grams) }));
+        const best = shaped[0]?.portion;
+        if (best) {
+          found++;
+          total.kcal += best.kcal ?? 0;
+          total.protein_g += best.protein_g ?? 0;
+          total.carbs_g += best.carbs_g ?? 0;
+          total.fat_g += best.fat_g ?? 0;
+        }
+        results.push({ query: it.query, grams, matches: shaped, ...(shaped.length ? {} : { note: "No match: estimate this item yourself." }) });
+      }
+      const r1 = (v: number) => Math.round(v * 10) / 10;
+      return {
+        result: {
+          items: results,
+          total_of_first_matches: { kcal: Math.round(total.kcal), protein_g: r1(total.protein_g), carbs_g: r1(total.carbs_g), fat_g: r1(total.fat_g), items_found: found },
+          note: "Check that each first match fits; if you choose another match, adjust the totals. Then call log_meal with nutrition_source 'livsmedelsverket'.",
+        },
       };
     },
   },
