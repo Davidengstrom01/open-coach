@@ -1,5 +1,5 @@
-import { and, eq, isNull } from "drizzle-orm";
-import { garminAccounts, healthDays, messages, plannedSessions, strengthSets, trainingSessions, users, type Db } from "@open-coach/db";
+import { and, desc, eq, gt, isNotNull, isNull } from "drizzle-orm";
+import { garminAccounts, healthDays, messages, plannedSessions, routes, strengthSets, trainingSessions, users, type Db } from "@open-coach/db";
 import { addDays, localDate } from "../coach/time.js";
 import { zonedInstant } from "../scheduler/due.js";
 import type { Encryptor } from "../lib/crypto.js";
@@ -106,6 +106,9 @@ export async function syncGarmin(db: Db, enc: Encryptor, bridge: GarminBridge, u
       else if (r) newSessions.push(r);
     }
 
+    // ---- GPS routes for outdoor workouts, a few per sync so a long backfill doesn't hammer Garmin
+    await fetchRoutes(db, bridge, userId, () => tokens, saveTokens);
+
     if (opts.announce !== false) {
       for (const s of newSessions) {
         await db.insert(messages).values({ userId, role: "tool", kind: "receipt", toolName: "garmin_sync", receipt: `From Garmin · ${s.title} · ${s.date}`, content: JSON.stringify(s) });
@@ -197,4 +200,36 @@ export function runGarminSync(userId: string, opts: SyncOptions = {}): Promise<S
 export function garminDeps() {
   if (!deps) throw new GarminBridgeError("not_configured");
   return deps;
+}
+
+/** Activity types that never have GPS. */
+const NO_GPS = /indoor|treadmill|lap_swimming|pool|virtual|strength|yoga|pilates|cardio|hiit|breathwork|elliptical|stair|rowing_machine|fitness_equipment/;
+const ROUTES_PER_SYNC = 6;
+
+async function fetchRoutes(db: Db, bridge: GarminBridge, userId: string, tokens: () => string, saveTokens: (t: string) => Promise<void>) {
+  const candidates = await db
+    .select({ id: trainingSessions.id, garminId: trainingSessions.garminActivityId, distanceM: trainingSessions.distanceM, metrics: trainingSessions.metrics })
+    .from(trainingSessions)
+    .leftJoin(routes, eq(routes.sessionId, trainingSessions.id))
+    .where(and(eq(trainingSessions.userId, userId), isNotNull(trainingSessions.garminActivityId), isNull(routes.sessionId), gt(trainingSessions.distanceM, 0)))
+    .orderBy(desc(trainingSessions.date))
+    .limit(40);
+  let fetched = 0;
+  for (const c of candidates) {
+    const type = String((c.metrics as { garmin_type?: string })?.garmin_type ?? "");
+    if (NO_GPS.test(type)) {
+      await db.insert(routes).values({ sessionId: c.id, userId, points: [] }).onConflictDoNothing();
+      continue;
+    }
+    if (fetched >= ROUTES_PER_SYNC) break;
+    fetched++;
+    try {
+      const r = await bridge.route(tokens(), c.garminId!);
+      await saveTokens(r.tokens);
+      await db.insert(routes).values({ sessionId: c.id, userId, points: r.points }).onConflictDoNothing();
+    } catch (err) {
+      if (err instanceof GarminBridgeError && err.code === "auth") throw err;
+      // Anything else: try again on a later sync.
+    }
+  }
 }

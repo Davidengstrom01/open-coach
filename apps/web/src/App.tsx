@@ -236,6 +236,7 @@ function Home({ user, onSignOut }: { user: User; onSignOut: () => void }) {
       <Garmin />
       <Notifications />
       <Calendar />
+      <MapPrivacy />
       <div className="card">
         <h2>AI</h2>
         <p>
@@ -259,6 +260,39 @@ function Home({ user, onSignOut }: { user: User; onSignOut: () => void }) {
         </button>
       </div>
     </Page>
+  );
+}
+
+/** How much of each route's start and end to hide on maps. */
+function MapPrivacy() {
+  const [m, setM] = useState<number | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  useEffect(() => {
+    api<{ meters: number }>("/api/settings/route-privacy").then((r) => setM(r.meters), (e) => setMsg(errorText(e)));
+  }, []);
+  const choose = async (meters: number) => {
+    setMsg(null);
+    try {
+      setM((await api<{ meters: number }>("/api/settings/route-privacy", { meters }, "PUT")).meters);
+    } catch (e) {
+      setMsg(errorText(e));
+    }
+  };
+  return (
+    <div className="card">
+      <h2>Route maps</h2>
+      <p>Hide the start and end of every route, so a map never shows where you live. Maps use OpenStreetMap: your phone loads the map of the area you look at from their servers.</p>
+      <label>
+        Hide at each end
+        <select value={m ?? ""} disabled={m == null} onChange={(e) => void choose(Number(e.target.value))}>
+          <option value={0}>Nothing</option>
+          <option value={100}>100 m</option>
+          <option value={200}>200 m</option>
+          <option value={500}>500 m</option>
+        </select>
+      </label>
+      {msg && <p className="error">{msg}</p>}
+    </div>
   );
 }
 

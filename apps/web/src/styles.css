@@ -219,3 +219,18 @@ button.danger { color: var(--danger); }
 .event[role="button"] { cursor: pointer; }
 .row.small { font-size: 13px; color: var(--muted); }
 .goal-card .chart-card { border: 0; padding: 0; background: none; }
+
+/* Session detail */
+.route-map { height: 280px; border-radius: 12px; overflow: hidden; background: #e9ebe7; z-index: 0; }
+.session-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 8px; }
+.session-stats > div { display: flex; flex-direction: column; gap: 2px; }
+.session-stats strong { font-size: 17px; font-variant-numeric: tabular-nums; }
+.back-link { margin: 0 0 4px; }
+.route-chip { flex: none; font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 9px; background: var(--accent-soft); color: var(--accent); }
+.chev { flex: none; color: var(--muted); font-size: 20px; }
+table.splits { width: 100%; border-collapse: collapse; font-size: 14px; }
+.splits th { text-align: left; font-size: 12px; font-weight: 500; color: var(--muted); padding: 0 4px 6px 0; }
+.splits td { padding: 5px 4px 5px 0; border-top: 1px solid var(--line); }
+.splits .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.splits .bar-cell { width: 34%; }
+.splits .bar-cell span { display: block; height: 8px; border-radius: 4px; background: var(--accent); min-width: 4px; }

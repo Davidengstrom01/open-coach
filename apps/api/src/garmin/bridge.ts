@@ -95,7 +95,11 @@ export interface GarminBridge {
   loginMfa(state: unknown, code: string): Promise<{ tokens: string; name: string | null }>;
   days(tokens: string, dates: string[]): Promise<{ days: GarminDay[]; tokens: string }>;
   activities(tokens: string, start: string, end: string): Promise<{ activities: GarminActivity[]; tokens: string }>;
+  route(tokens: string, activityId: string): Promise<{ points: RoutePoint[]; tokens: string }>;
 }
+
+/** [lat, lon, elevation m, distance m, seconds from start, heart rate, paused] */
+export type RoutePoint = [number, number, number | null, number, number, number | null, 0 | 1];
 
 export class HttpGarminBridge implements GarminBridge {
   constructor(
@@ -131,6 +135,9 @@ export class HttpGarminBridge implements GarminBridge {
   }
   activities(tokens: string, start: string, end: string) {
     return this.post<{ activities: GarminActivity[]; tokens: string }>("/activities", { tokens, start, end }, 300_000);
+  }
+  route(tokens: string, activityId: string) {
+    return this.post<{ points: RoutePoint[]; tokens: string }>("/activity/route", { tokens, activity_id: activityId }, 120_000);
   }
   previewWorkout(spec: WorkoutSpec) {
     return this.post<{ warnings: string[]; estimated_s: number }>("/workout/preview", { workout: spec }, 30_000);

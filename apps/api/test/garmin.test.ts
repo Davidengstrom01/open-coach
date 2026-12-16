@@ -4,7 +4,7 @@ import { createDb, garminAccounts, healthDays, messages, plannedSessions, runMig
 import { buildApp } from "../src/app.js";
 import { createPairingToken } from "../src/auth/pairing.js";
 import { localDate } from "../src/coach/time.js";
-import { GarminBridgeError, type GarminActivity, type GarminBridge, type GarminDay } from "../src/garmin/bridge.js";
+import { GarminBridgeError, type RoutePoint, type GarminActivity, type GarminBridge, type GarminDay } from "../src/garmin/bridge.js";
 import { runGarminSync, sportOf } from "../src/garmin/sync.js";
 import { runTool } from "../src/coach/tools.js";
 import { buildContext } from "../src/coach/context.js";
@@ -45,6 +45,10 @@ describe.skipIf(!url)("Garmin connect and sync (needs TEST_DATABASE_URL)", () =>
       return { days: dayData, tokens: `{"t":${++tokenGen}}` };
     },
     activities: async () => ({ activities: acts, tokens: `{"t":${tokenGen}}` }),
+    route: async (_t, id) => {
+      routeCalls.push(id);
+      return { points: id === "333" ? fakeRoute() : [], tokens: `{"t":${tokenGen}}` };
+    },
     previewWorkout: async (spec) => {
       if (spec.steps.some((x) => x.exercise === "zzz")) throw new GarminBridgeError("unknown_exercise", 400);
       return { warnings: spec.steps.some((x) => x.exercise === "copenhagen plank") ? ["copenhagen plank → Side Plank"] : [], estimated_s: 2520 };
@@ -59,6 +63,21 @@ describe.skipIf(!url)("Garmin connect and sync (needs TEST_DATABASE_URL)", () =>
     },
   };
   const sentLog: string[] = [];
+  const routeCalls: string[] = [];
+  /** 3 km due north at 5:00/km, climbing 30 m in the first km, with a 60 s stop at 1.5 km. */
+  const fakeRoute = (): RoutePoint[] => {
+    const pts: RoutePoint[] = [];
+    let t = 0;
+    for (let d = 0; d <= 3000; d += 10) {
+      if (d === 1510) {
+        t += 60; // stood still
+        pts.push([59.3 + 1500 / 111_195, 18.0, 30, 1500, t, 120, 0]);
+      }
+      t = d === 0 ? 0 : t + 3;
+      pts.push([59.3 + d / 111_195, 18.0, Math.min(30, d * 0.03), d, t, 150, 0]);
+    }
+    return pts;
+  };
 
   beforeAll(async () => {
     if (!/test/i.test(new URL(url!).pathname)) throw new Error("TEST_DATABASE_URL must name a *test* database");
@@ -129,6 +148,36 @@ describe.skipIf(!url)("Garmin connect and sync (needs TEST_DATABASE_URL)", () =>
     const again = await runGarminSync(userId);
     expect(again.newSessions).toEqual([]);
     expect(await db.select().from(trainingSessions)).toHaveLength(2);
+  });
+
+  it("fetches GPS routes for outdoor workouts once, and serves them trimmed with splits", async () => {
+    acts = [...acts, { id: "333", start_local: `${today} 18:30:00`, name: "Solna Running", type: "running", duration_s: 960, distance_m: 3000, avg_hr: 150 }];
+    await runGarminSync(userId);
+    expect(routeCalls).toEqual(["333"]); // the pool swim is skipped without asking Garmin
+    await runGarminSync(userId);
+    expect(routeCalls).toEqual(["333"]); // never fetched twice
+
+    const [run] = await db.select().from(trainingSessions).where(eq(trainingSessions.garminActivityId, "333"));
+    const training = (await app.inject({ url: "/api/dashboard/training", headers: { cookie } })).json();
+    expect(training.recent.find((r: { id: string }) => r.id === run!.id).hasRoute).toBe(true);
+
+    const s = (await app.inject({ url: `/api/sessions/${run!.id}`, headers: { cookie } })).json();
+    expect(s.route.hiddenM).toBe(200);
+    expect(s.route.line[0][0]).toBeCloseTo(59.3 + 200 / 111_195, 5); // first 200 m hidden
+    expect(s.route.line.at(-1)[0]).toBeCloseTo(59.3 + 2800 / 111_195, 5);
+    expect(s.route.ascent).toBe(30);
+    expect(s.route.splits.map((x: { seconds: number }) => x.seconds)).toEqual([300, 300, 300]); // the stop is left out
+    expect(s.route.splits[0]).toMatchObject({ km: 1, avgHr: 150, ascent: 30 });
+
+    expect((await app.inject({ method: "PUT", url: "/api/settings/route-privacy", headers: { cookie }, payload: { meters: 0 } })).json()).toEqual({ meters: 0 });
+    const full = (await app.inject({ url: `/api/sessions/${run!.id}`, headers: { cookie } })).json();
+    expect(full.route.line[0][0]).toBeCloseTo(59.3, 5);
+    expect((await app.inject({ method: "PUT", url: "/api/settings/route-privacy", headers: { cookie }, payload: { meters: 1500 } })).statusCode).toBe(400);
+    await app.inject({ method: "PUT", url: "/api/settings/route-privacy", headers: { cookie }, payload: { meters: 500 } });
+    expect((await app.inject({ url: `/api/sessions/${run!.id}`, headers: { cookie } })).json().route.tooShortToShow).toBe(false);
+
+    expect((await app.inject({ url: `/api/sessions/${run!.id}` })).statusCode).toBe(401);
+    expect((await app.inject({ url: "/api/sessions/nope", headers: { cookie } })).statusCode).toBe(404);
   });
 
   it("shows status and asks for a new login when Garmin rejects the tokens", async () => {

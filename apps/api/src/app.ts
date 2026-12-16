@@ -15,6 +15,7 @@ import { garminRoutes } from "./garmin/routes.js";
 import { foodRoutes } from "./food/routes.js";
 import { calendarRoutes } from "./calendar/routes.js";
 import { goalRoutes } from "./goals/routes.js";
+import { sessionRoutes } from "./dashboards/session.js";
 import { configureGarmin } from "./garmin/sync.js";
 import { Pusher } from "./push/push.js";
 import { pushRoutes } from "./push/routes.js";
@@ -61,6 +62,7 @@ export async function buildApp(opts: AppOptions) {
   await foodRoutes(app, { db: opts.db });
   await calendarRoutes(app, { db: opts.db, enc: opts.enc });
   await goalRoutes(app, { db: opts.db });
+  await sessionRoutes(app, { db: opts.db });
   const garmin = opts.garmin ?? new HttpGarminBridge();
   configureGarmin({ db: opts.db, enc: opts.enc, bridge: garmin });
   await garminRoutes(app, { db: opts.db, enc: opts.enc, bridge: garmin });

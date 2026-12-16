@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, lte } from "drizzle-orm";
+import { and, asc, desc, eq, gte, lte, sql } from "drizzle-orm";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import {
   goals,
@@ -6,6 +6,7 @@ import {
   messages,
   meals,
   nutritionTargets,
+  routes,
   plannedSessions,
   strengthSets,
   tests,
@@ -101,6 +102,9 @@ export async function dashboardRoutes(app: FastifyInstance, deps: { db: Db }) {
     };
 
     const thisWeek = sessions.filter((s) => s.date >= monday);
+    const withRoute = new Set(
+      (await db.select({ id: routes.sessionId }).from(routes).where(and(eq(routes.userId, u), sql`jsonb_array_length(${routes.points}) > 1`))).map((r) => r.id),
+    );
     const [review] = await db.select().from(messages).where(and(eq(messages.userId, u), eq(messages.kind, "weekly_review"))).orderBy(desc(messages.id)).limit(1);
     return {
       today: t,
@@ -113,6 +117,7 @@ export async function dashboardRoutes(app: FastifyInstance, deps: { db: Db }) {
       sports,
       recent: sessions.slice(0, 12).map((s) => ({
         id: s.id,
+        hasRoute: withRoute.has(s.id),
         date: s.date,
         sport: s.sport,
         title: s.title,

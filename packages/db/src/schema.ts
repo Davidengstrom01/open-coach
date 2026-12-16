@@ -599,3 +599,19 @@ export const events = pgTable(
   },
   (t) => [index("events_user_date_idx").on(t.userId, t.date)],
 );
+
+// ---------- GPS routes ----------
+
+/**
+ * A training session's GPS route from Garmin, about 1,000 points of
+ * [lat, lon, elevation m, distance m, seconds from start, heart rate, paused].
+ * An empty list means "checked, no GPS" so it isn't fetched again.
+ */
+export const routes = pgTable("routes", {
+  sessionId: uuid("session_id")
+    .primaryKey()
+    .references(() => trainingSessions.id, { onDelete: "cascade" }),
+  userId: userId(),
+  points: jsonb("points").notNull(),
+  createdAt: createdAt(),
+});

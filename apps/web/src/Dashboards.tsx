@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { api, errorText } from "./api.ts";
 import { BarChart, LineChart, Progress, sportColor, StackedWeeks } from "./charts.tsx";
 import { onQueueChange, pendingCount, quickLog } from "./quicklog.ts";
+import { Session } from "./Session.tsx";
 
 export type Area = "goals" | "training" | "strength" | "diet" | "health";
 
@@ -102,7 +103,7 @@ interface TrainingData {
   upcoming: { id: string; date: string; sport: string | null; title: string; purpose: string | null; status: string; details: string | null; reason: string | null; watch: { status: "ready" | "sent"; name: string; minutes: number; warnings: string[] } | null }[];
   weeks: { start: string; bySport: Record<string, number>; total: number }[];
   sports: string[];
-  recent: { id: string; date: string; sport: string; title: string | null; minutes: number | null; km: number | null; avgHr: number | null; rpe: number | null; load: number | null }[];
+  recent: { id: string; hasRoute: boolean; date: string; sport: string; title: string | null; minutes: number | null; km: number | null; avgHr: number | null; rpe: number | null; load: number | null }[];
   tests: { name: string; latest: { date: string; value: number; unit: string }; history: { date: string; value: number }[] }[];
 }
 
@@ -510,6 +511,11 @@ function Review({ review }: { review: NonNullable<TrainingData["review"]> }) {
 function Training() {
   const { data: d, error, reload } = useData<TrainingData>("training");
   const [open, setOpen] = useState<string | null>(null);
+  const [session, setSession] = useState<string | null>(null);
+  useEffect(() => {
+    if (session) document.querySelector(".dash-body")?.scrollTo({ top: 0 });
+  }, [session]);
+  if (session) return <Session id={session} onBack={() => setSession(null)} />;
   return (
     <Loading error={error} ready={!!d}>
       {() => (
@@ -580,14 +586,18 @@ function Training() {
             {d!.recent.length ? (
               <ul className="list">
                 {d!.recent.map((s) => (
-                  <li key={s.id} className="list-row static">
-                    <span className="swatch" style={{ background: sportColor(s.sport) }} aria-hidden="true" />
-                    <span className="list-main">
-                      <strong>{s.title ?? cap(s.sport)}</strong>
-                      <span className="muted">
-                        {[shortDate(s.date), s.minutes && `${s.minutes} min`, s.km && `${s.km} km`, s.avgHr && `${s.avgHr} bpm`, s.rpe && `RPE ${s.rpe}`].filter(Boolean).join(" · ")}
+                  <li key={s.id}>
+                    <button className="list-row" onClick={() => setSession(s.id)}>
+                      <span className="swatch" style={{ background: sportColor(s.sport) }} aria-hidden="true" />
+                      <span className="list-main">
+                        <strong>{s.title ?? cap(s.sport)}</strong>
+                        <span className="muted">
+                          {[shortDate(s.date), s.minutes && `${s.minutes} min`, s.km && `${s.km} km`, s.avgHr && `${s.avgHr} bpm`, s.rpe && `RPE ${s.rpe}`].filter(Boolean).join(" · ")}
+                        </span>
                       </span>
-                    </span>
+                      {s.hasRoute && <span className="route-chip">Map</span>}
+                      <span className="chev" aria-hidden="true">›</span>
+                    </button>
                   </li>
                 ))}
               </ul>

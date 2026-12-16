@@ -510,7 +510,76 @@ def workout_delete(body: dict) -> dict:
     _wrap(lambda: g.delete_workout(wid))
     return {"deleted": True, "tokens": g.client.dumps()}
 
+def _haversine(a: dict, b: dict) -> float:
+    from math import asin, cos, radians, sin, sqrt
+    la1, lo1, la2, lo2 = map(radians, (a["lat"], a["lon"], b["lat"], b["lon"]))
+    h = sin((la2 - la1) / 2) ** 2 + cos(la1) * cos(la2) * sin((lo2 - lo1) / 2) ** 2
+    return 2 * 6_371_000 * asin(sqrt(h))
+
+
+def _route_points(details: dict) -> list[list]:
+    """[lat, lon, elevation m, distance m, seconds from start, heart rate, paused] per point.
+
+    Garmin's simplified polyline has position and time only. Elevation, distance and heart rate
+    come from the activity's metric chart, joined by nearest timestamp (distance falls back to
+    summing the straight lines between points). "paused" marks points recorded while the timer
+    was stopped, so splits can leave pauses out.
+    """
+    poly = [p for p in (_get(details, "geoPolylineDTO", "polyline") or []) if p.get("valid", True) and p.get("lat") is not None and p.get("lon") is not None]
+    if len(poly) < 2:
+        return []
+    names = [m.get("key") for m in sorted(details.get("metricDescriptors") or [], key=lambda m: m.get("metricsIndex", 0))]
+    idx = {k: i for i, k in enumerate(names)}
+
+    def col(row: list, key: str):
+        i = idx.get(key)
+        return row[i] if i is not None and i < len(row) else None
+
+    chart = []
+    if "directTimestamp" in idx:
+        for r in details.get("activityDetailMetrics") or []:
+            m = r.get("metrics") or []
+            ts = col(m, "directTimestamp")
+            if ts is not None:
+                chart.append((ts, col(m, "directHeartRate"), col(m, "directElevation"), col(m, "sumDistance")))
+    chart.sort(key=lambda c: c[0])
+
+    t0 = poly[0].get("time") or 0
+    out, j, paused, walked = [], 0, False, 0.0
+    for k, p in enumerate(poly):
+        t = p.get("time") or t0
+        if k:
+            walked += _haversine(poly[k - 1], p)
+        hr = ele = dist = None
+        if chart:
+            while j + 1 < len(chart) and abs(chart[j + 1][0] - t) <= abs(chart[j][0] - t):
+                j += 1
+            if abs(chart[j][0] - t) < 30_000:
+                _, hr, ele, dist = chart[j]
+        if p.get("timerStop"):
+            paused = True
+        d = dist if dist is not None else (p.get("distanceInMeters") or walked)
+        out.append([round(p["lat"], 5), round(p["lon"], 5), _r(ele if ele is not None else p.get("altitude"), 1), round(d), round((t - t0) / 1000), round(hr) if hr else None, 1 if paused else 0])
+        if p.get("timerStart"):
+            paused = False
+    # Distances must never run backwards (chart and polyline can disagree by a few metres).
+    for k in range(1, len(out)):
+        out[k][3] = max(out[k][3], out[k - 1][3])
+    return out
+
+
+def activity_route(body: dict) -> dict:
+    """The GPS route of one activity, simplified by Garmin to about 1,000 points; empty without GPS."""
+    g = _client(body.get("tokens", ""))
+    aid = str(body.get("activity_id") or "")
+    if not aid.isdigit():
+        raise BridgeError(400, "bad_request", "activity_id")
+    details = _wrap(lambda: g.get_activity_details(aid, maxchart=1000, maxpoly=1000)) or {}
+    return {"points": _route_points(details), "tokens": g.client.dumps()}
+
+
 ROUTES = {
+    "/activity/route": activity_route,
     "/login": login,
     "/login/mfa": login_mfa,
     "/day": day,
