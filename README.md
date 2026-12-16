@@ -84,7 +84,7 @@ so calories and macros come from real values per 100 g times your portion; recei
 (Livsmedelsverket, from label, or estimate). The Diet dashboard has a search box too. Lookups run on your
 server: what you eat is never sent anywhere. Set `FOOD_LOOKUP=off` in `.env` to skip the download.
 
-## Meal photos
+### Meal photos
 
 Tap the camera button in the chat, take or pick a photo (a meal, a package or a nutrition label), add
 a note if you like ("drank the whole bottle") and send. The coach names what it sees, the portion it
