@@ -1,10 +1,12 @@
-import { and, asc, desc, eq, gte } from "drizzle-orm";
+import { and, asc, desc, eq, gte, lte } from "drizzle-orm";
 import {
   dailySummaries,
   goals,
   healthDays,
   memories,
   messages,
+  plannedSessions,
+  plans,
   profiles,
   reminders,
   trainingSessions,
@@ -61,6 +63,12 @@ export async function buildContext(db: Db, userId: string): Promise<CoachContext
   const weekAgo = addDays(today, -7);
   const tool: ToolContext = { db, userId, tz, today };
 
+  const [plan] = await db.select().from(plans).where(and(eq(plans.userId, userId), eq(plans.active, true))).orderBy(desc(plans.createdAt)).limit(1);
+  const upcoming = await db
+    .select()
+    .from(plannedSessions)
+    .where(and(eq(plannedSessions.userId, userId), gte(plannedSessions.date, today), lte(plannedSessions.date, addDays(today, 7))))
+    .orderBy(asc(plannedSessions.date));
   const [profile, activeGoals, mems, rems, summaries, week, health, recent] = await Promise.all([
     db.select().from(profiles).where(eq(profiles.userId, userId)).then((r) => r[0]),
     db.select().from(goals).where(and(eq(goals.userId, userId), eq(goals.status, "active"))),
@@ -96,6 +104,16 @@ export async function buildContext(db: Db, userId: string): Promise<CoachContext
     week.length
       ? "Training last 7 days:\n" + week.map((s) => `  - ${s.date} ${s.sport}${s.title ? `: ${s.title}` : ""}${s.durationS ? `, ${Math.round(s.durationS / 60)} min` : ""}${s.distanceM ? `, ${(s.distanceM / 1000).toFixed(1)} km` : ""}${s.rpe ? `, RPE ${s.rpe}` : ""}`).join("\n")
       : "Training last 7 days: none logged.",
+    plan
+      ? `Training plan: ${plan.name}` +
+        (Array.isArray((plan.template as { week?: unknown[] }).week)
+          ? "\n" + ((plan.template as { week: { day: string; focus: string; priority: string }[] }).week.map((w) => `  - ${w.day}: ${w.focus} (${w.priority})`).join("\n"))
+          : "") +
+        "\n  (get_plan has each session's details, swap options and benchmark tests)"
+      : "Training plan: none yet.",
+    upcoming.length
+      ? "Planned sessions, next 7 days:\n" + upcoming.map((p) => `  - [${p.id}] ${p.date} ${p.sport ?? ""}: ${p.title}${p.status !== "planned" ? ` (${p.status})` : ""}`).join("\n")
+      : null,
     summaries.length ? "Daily summaries:\n" + summaries.map((s) => `  - ${s.date}: ${s.summary}`).join("\n") : null,
   ]
     .filter(Boolean)

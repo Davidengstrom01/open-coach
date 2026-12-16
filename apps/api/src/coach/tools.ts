@@ -7,6 +7,8 @@ import {
   memories,
   messages,
   nutritionTargets,
+  plannedSessions,
+  plans,
   profiles,
   reminders,
   strengthSets,
@@ -138,6 +140,27 @@ export const TOOLS: ToolDef[] = [
         .where(and(eq(tests.userId, userId), gte(tests.date, from), lte(tests.date, to)))
         .orderBy(asc(tests.date));
       return { result: rows.map((r) => ({ id: r.id, date: r.date, name: r.name, value: r.value, unit: r.unit, notes: r.notes })) };
+    },
+  },
+  {
+    name: "get_plan",
+    description: "The active training plan: the weekly template with each day's session, priority and swap options, the benchmark tests, and the planned sessions in a date range (default the next 14 days).",
+    input_schema: { type: "object", properties: { from: DATE, to: DATE }, additionalProperties: false },
+    run: async (ctx, i) => {
+      const [plan] = await ctx.db.select().from(plans).where(and(eq(plans.userId, ctx.userId), eq(plans.active, true))).orderBy(desc(plans.createdAt)).limit(1);
+      const from: string = i.from ?? ctx.today;
+      const to: string = i.to ?? addDays(from, 14);
+      const sessions = await ctx.db
+        .select()
+        .from(plannedSessions)
+        .where(and(eq(plannedSessions.userId, ctx.userId), gte(plannedSessions.date, from), lte(plannedSessions.date, to)))
+        .orderBy(asc(plannedSessions.date));
+      return {
+        result: {
+          plan: plan ? { id: plan.id, name: plan.name, starts_on: plan.startsOn, template: plan.template } : null,
+          sessions: sessions.map((s) => ({ id: s.id, date: s.date, sport: s.sport, title: s.title, purpose: s.purpose, details: s.details, status: s.status })),
+        },
+      };
     },
   },
   {
