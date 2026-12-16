@@ -1,6 +1,9 @@
 import { and, asc, desc, eq, gte, inArray, lte, sql } from "drizzle-orm";
 import { Ajv, type ValidateFunction } from "ajv";
 import {
+  events,
+  seasonPhases,
+  seasons,
   goals,
   healthDays,
   meals,
@@ -23,6 +26,14 @@ import { prepareWatchWorkout } from "../garmin/workouts.js";
 import { garminAccounts } from "@open-coach/db";
 import { addDays } from "./time.js";
 import { forPortion, hasFoods, searchFoods } from "../food/search.js";
+import { PHASE_KINDS, seasonOverview } from "./season.js";
+import { weekSummary } from "./week.js";
+
+/** Monday of the week containing `date`. */
+function mondayOf(date: string) {
+  const d = new Date(`${date}T12:00:00Z`);
+  return addDays(date, -((d.getUTCDay() + 6) % 7));
+}
 
 const SOURCE_LABEL: Record<string, string> = { livsmedelsverket: "Livsmedelsverket", label: "from label", estimate: "estimate" };
 
@@ -577,14 +588,18 @@ export const TOOLS: ToolDef[] = [
   {
     name: "set_goal",
     description:
-      "Save a new goal after agreeing it with the user: what they want to reach, by when, which metrics to track and which benchmark tests show progress.",
+      "Save a goal after agreeing it with the user, or change one (give goal_id; only given fields change). Any sport. " +
+      "horizon: long_term for multi-season ambitions (e.g. 'Finish a full-distance triathlon by 2028'), season for this season's goals, short_term for the next weeks. " +
+      "Include the benchmark tests that show progress.",
     input_schema: {
       type: "object",
-      required: ["title"],
       properties: {
+        goal_id: str("Give to change an existing goal"),
         title: str("e.g. 'Run 10 km under 50 minutes'"),
         sport: str("Main sport"),
-        deadline: DATE,
+        deadline: { ...DATE, description: "Target date, YYYY-MM-DD" },
+        horizon: { type: "string", enum: ["long_term", "season", "short_term"] },
+        season_id: str("The season this goal belongs to"),
         target: { type: "object", description: "e.g. {metric: '10k_time', value: 3000, unit: 's', direction: 'down'}" },
         metrics: { type: "array", items: { type: "string" }, description: "Metrics to track, e.g. ['weekly km', 'easy pace']" },
         tests: { type: "array", items: { type: "string" }, description: "Benchmark tests, e.g. ['5 km time trial every 4 weeks']" },
@@ -592,13 +607,206 @@ export const TOOLS: ToolDef[] = [
       additionalProperties: false,
     },
     run: async (ctx, i) => {
+      const values = {
+        ...(i.title !== undefined && { title: i.title }),
+        ...(i.sport !== undefined && { sport: i.sport }),
+        ...(i.deadline !== undefined && { deadline: i.deadline }),
+        ...(i.horizon !== undefined && { horizon: i.horizon }),
+        ...(i.season_id !== undefined && { seasonId: i.season_id }),
+        ...(i.target !== undefined && { target: i.target }),
+        ...(i.metrics !== undefined && { metrics: i.metrics }),
+        ...(i.tests !== undefined && { tests: i.tests }),
+      };
+      if (i.goal_id) {
+        const [before] = await ctx.db.select().from(goals).where(and(eq(goals.id, i.goal_id), eq(goals.userId, ctx.userId)));
+        if (!before) return { result: { error: "No such goal." } };
+        const [after] = await ctx.db.update(goals).set(values).where(eq(goals.id, before.id)).returning();
+        const auditId = await recordWrite(ctx.db, { userId: ctx.userId, tool: "set_goal", table: "goals", action: "update", before, after: after! });
+        return { result: { saved: true, id: before.id }, receipt: parts(`Goal updated · ${after!.title}`, after!.deadline && `by ${after!.deadline}`), auditId };
+      }
+      if (!i.title) return { result: { error: "A new goal needs a title." } };
       const [row] = await ctx.db
         .insert(goals)
-        .values({ userId: ctx.userId, title: i.title, sport: i.sport, deadline: i.deadline, target: i.target, metrics: i.metrics ?? [], tests: i.tests ?? [] })
+        .values({ userId: ctx.userId, title: i.title, metrics: [], tests: [], ...values })
         .returning();
       const auditId = await recordWrite(ctx.db, { userId: ctx.userId, tool: "set_goal", table: "goals", action: "create", before: null, after: row! });
-      return { result: { saved: true, id: row!.id }, receipt: parts(`Goal saved · ${i.title}`, i.deadline && `by ${i.deadline}`), auditId };
+      const label = i.horizon === "long_term" ? "Long-term goal saved" : "Goal saved";
+      return { result: { saved: true, id: row!.id }, receipt: parts(`${label} · ${i.title}`, i.deadline && `by ${i.deadline}`), auditId };
     },
+  },
+  {
+    name: "get_season_plan",
+    description: "The long-term picture: seasons, the current phase, every phase of the current season, coming and recent events, and long-term goals.",
+    input_schema: { type: "object", properties: {}, additionalProperties: false },
+    run: async (ctx) => ({ result: await seasonOverview(ctx.db, ctx.userId, ctx.today) }),
+  },
+  {
+    name: "set_season",
+    description:
+      "Create or change a training season (give season_id to change; only given fields change). A season is a period, often a year or half-year, " +
+      "built around target events or goals, in any sport: e.g. '2027 swimrun season', 'Marathon spring', 'Powerlifting meet prep', 'Ski season 26/27'. " +
+      "Plan it backwards from the A events. Add its phases with set_season_phases.",
+    input_schema: {
+      type: "object",
+      properties: {
+        season_id: str("Give to change an existing season"),
+        name: str("e.g. '2027 swimrun season'"),
+        sport: str("Main sport, or omit for several"),
+        starts_on: { ...DATE, description: "First day, YYYY-MM-DD" },
+        ends_on: { ...DATE, description: "Last day, YYYY-MM-DD" },
+        focus: str("What the season is about, in a sentence"),
+        notes: str("Anything else"),
+      },
+      additionalProperties: false,
+    },
+    run: async (ctx, i) => {
+      const values = {
+        ...(i.name !== undefined && { name: i.name }),
+        ...(i.sport !== undefined && { sport: i.sport }),
+        ...(i.starts_on !== undefined && { startsOn: i.starts_on }),
+        ...(i.ends_on !== undefined && { endsOn: i.ends_on }),
+        ...(i.focus !== undefined && { focus: i.focus }),
+        ...(i.notes !== undefined && { notes: i.notes }),
+      };
+      if (i.season_id) {
+        const [before] = await ctx.db.select().from(seasons).where(and(eq(seasons.id, i.season_id), eq(seasons.userId, ctx.userId)));
+        if (!before) return { result: { error: "No such season." } };
+        const next = { ...before, ...values };
+        if (next.startsOn > next.endsOn) return { result: { error: "starts_on must be before ends_on." } };
+        const [after] = await ctx.db.update(seasons).set(values).where(eq(seasons.id, before.id)).returning();
+        const auditId = await recordWrite(ctx.db, { userId: ctx.userId, tool: "set_season", table: "seasons", action: "update", before, after: after! });
+        return { result: { saved: true, id: before.id }, receipt: parts(`Season updated · ${after!.name}`, `${after!.startsOn}–${after!.endsOn}`), auditId };
+      }
+      if (!i.name || !i.starts_on || !i.ends_on) return { result: { error: "A new season needs name, starts_on and ends_on." } };
+      if (i.starts_on > i.ends_on) return { result: { error: "starts_on must be before ends_on." } };
+      const [row] = await ctx.db.insert(seasons).values({ userId: ctx.userId, name: i.name, startsOn: i.starts_on, endsOn: i.ends_on, ...values }).returning();
+      const auditId = await recordWrite(ctx.db, { userId: ctx.userId, tool: "set_season", table: "seasons", action: "create", before: null, after: row! });
+      return { result: { saved: true, id: row!.id, next: "Add phases with set_season_phases." }, receipt: parts(`Season planned · ${i.name}`, `${i.starts_on}–${i.ends_on}`), auditId };
+    },
+  },
+  {
+    name: "set_season_phases",
+    description:
+      "Set all phases of a season at once (replaces its phases). Phases follow each other without gaps, e.g. base → build → peak → taper → competition → recovery, " +
+      "or whatever suits the sport (a team sport might have pre-season → in-season → off-season). The A event's date falls at the end of the taper or inside a competition phase, never after it; " +
+      "recovery or transition comes after the event. Weekly hours is a rough volume guide.",
+    input_schema: {
+      type: "object",
+      required: ["season_id", "phases"],
+      properties: {
+        season_id: str("The season"),
+        phases: {
+          type: "array",
+          minItems: 1,
+          maxItems: 20,
+          items: {
+            type: "object",
+            required: ["name", "starts_on", "ends_on"],
+            properties: {
+              name: str("e.g. 'Base 1', 'Build', 'Race prep', 'Off-season'"),
+              kind: { type: "string", enum: [...PHASE_KINDS] },
+              starts_on: { ...DATE, description: "YYYY-MM-DD" },
+              ends_on: { ...DATE, description: "YYYY-MM-DD" },
+              focus: str("What this phase trains, e.g. 'aerobic volume, technique, general strength'"),
+              weekly_hours: num("Rough training hours per week", { minimum: 0, maximum: 60 }),
+            },
+            additionalProperties: false,
+          },
+        },
+      },
+      additionalProperties: false,
+    },
+    run: async (ctx, i) => {
+      const [season] = await ctx.db.select().from(seasons).where(and(eq(seasons.id, i.season_id), eq(seasons.userId, ctx.userId)));
+      if (!season) return { result: { error: "No such season." } };
+      const list = (i.phases as { name: string; kind?: string; starts_on: string; ends_on: string; focus?: string; weekly_hours?: number }[])
+        .slice()
+        .sort((a, b) => a.starts_on.localeCompare(b.starts_on));
+      for (const [n, p] of list.entries()) {
+        if (p.starts_on > p.ends_on) return { result: { error: `Phase "${p.name}" ends before it starts.` } };
+        if (n > 0 && p.starts_on <= list[n - 1]!.ends_on) return { result: { error: `Phase "${p.name}" overlaps "${list[n - 1]!.name}".` } };
+      }
+      return ctx.db.transaction(async (tx) => {
+        const deleted = await tx.delete(seasonPhases).where(eq(seasonPhases.seasonId, season.id)).returning();
+        const created = await tx
+          .insert(seasonPhases)
+          .values(list.map((p) => ({ userId: ctx.userId, seasonId: season.id, name: p.name, kind: p.kind ?? "other", startsOn: p.starts_on, endsOn: p.ends_on, focus: p.focus ?? null, weeklyHours: p.weekly_hours ?? null })))
+          .returning();
+        const auditId = await recordBatch(tx, { userId: ctx.userId, tool: "set_season_phases", table: "season_phases", created, deleted });
+        return { result: { saved: true, phases: created.length }, receipt: parts(`Season phases set · ${season.name}`, list.map((p) => p.name).join(" → ")), auditId };
+      });
+    },
+  },
+  {
+    name: "set_event",
+    description:
+      "Save or change an event to train towards: a race, competition, match, meet, test day, trip or camp (give event_id to change; only given fields change). " +
+      "Priority A = the main target of the season, B = important, C = a tune-up or training race. After the event, save the result and set status done (or dnf/dns).",
+    input_schema: {
+      type: "object",
+      properties: {
+        event_id: str("Give to change an existing event"),
+        name: str("e.g. 'Ö till ö', 'Stockholm Marathon', 'Club championships'"),
+        date: { ...DATE, description: "YYYY-MM-DD" },
+        sport: str("e.g. swimrun, running, powerlifting"),
+        priority: { type: "string", enum: ["A", "B", "C"] },
+        format: str("Distance or format, e.g. '75 km swimrun', 'half marathon', '3 lifts, -83 kg'"),
+        location: str("Where"),
+        target: str("What the user aims for, e.g. 'under 10 h', 'top 20', 'enjoy it'"),
+        result: str("How it went, e.g. '9:42', '12th', 'DNF at 30 km'"),
+        status: { type: "string", enum: ["planned", "done", "dnf", "dns", "cancelled"] },
+        season_id: str("Season it belongs to"),
+        goal_id: str("Goal it is part of"),
+        notes: str("Anything else"),
+      },
+      additionalProperties: false,
+    },
+    run: async (ctx, i) => {
+      const values = {
+        ...(i.name !== undefined && { name: i.name }),
+        ...(i.date !== undefined && { date: i.date }),
+        ...(i.sport !== undefined && { sport: i.sport }),
+        ...(i.priority !== undefined && { priority: i.priority }),
+        ...(i.format !== undefined && { format: i.format }),
+        ...(i.location !== undefined && { location: i.location }),
+        ...(i.target !== undefined && { target: i.target }),
+        ...(i.result !== undefined && { result: i.result }),
+        ...(i.status !== undefined && { status: i.status }),
+        ...(i.season_id !== undefined && { seasonId: i.season_id }),
+        ...(i.goal_id !== undefined && { goalId: i.goal_id }),
+        ...(i.notes !== undefined && { notes: i.notes }),
+      };
+      if (i.event_id) {
+        const [before] = await ctx.db.select().from(events).where(and(eq(events.id, i.event_id), eq(events.userId, ctx.userId)));
+        if (!before) return { result: { error: "No such event." } };
+        const [after] = await ctx.db.update(events).set(values).where(eq(events.id, before.id)).returning();
+        const auditId = await recordWrite(ctx.db, { userId: ctx.userId, tool: "set_event", table: "events", action: "update", before, after: after! });
+        const what = i.result ? `Result saved · ${after!.name} · ${i.result}` : `Event updated · ${after!.name}`;
+        return { result: { saved: true, id: before.id }, receipt: parts(what, !i.result && after!.date), auditId };
+      }
+      if (!i.name || !i.date) return { result: { error: "A new event needs a name and a date." } };
+      // Events inside a season's dates belong to it unless said otherwise.
+      let seasonId = i.season_id;
+      if (!seasonId) {
+        const [s] = await ctx.db.select().from(seasons).where(and(eq(seasons.userId, ctx.userId), lte(seasons.startsOn, i.date), gte(seasons.endsOn, i.date)));
+        seasonId = s?.id;
+      }
+      const [row] = await ctx.db.insert(events).values({ userId: ctx.userId, name: i.name, date: i.date, ...values, seasonId: seasonId ?? null }).returning();
+      const auditId = await recordWrite(ctx.db, { userId: ctx.userId, tool: "set_event", table: "events", action: "create", before: null, after: row! });
+      return { result: { saved: true, id: row!.id }, receipt: parts(`Event saved · ${i.name}`, i.date, `priority ${row!.priority}`), auditId };
+    },
+  },
+  {
+    name: "get_week_summary",
+    description:
+      "Computed numbers for one week (Monday to Sunday): training by sport against the plan and last week, strength volume, tests, food and water against targets, " +
+      "recovery averages against last week, weight change. Use it for weekly reviews and 'how was my week' questions.",
+    input_schema: {
+      type: "object",
+      properties: { week_start: { ...DATE, description: "Monday of the week, YYYY-MM-DD; omit for this week" } },
+      additionalProperties: false,
+    },
+    run: async (ctx, i) => ({ result: await weekSummary(ctx.db, ctx.userId, i.week_start ?? mondayOf(ctx.today)) }),
   },
   {
     name: "update_goal_status",
@@ -714,12 +922,12 @@ export const TOOLS: ToolDef[] = [
   {
     name: "set_reminder",
     description:
-      "Create or change when the coach checks in. kind followup_am / followup_pm are the morning plan and evening check-in (one each; setting one replaces it). kind custom is any other reminder.",
+      "Create or change when the coach checks in. kind followup_am / followup_pm are the morning plan and evening check-in, weekly_review is the weekly review (days [7] = Sundays); there is one of each and setting one replaces it. kind custom is any other reminder.",
     input_schema: {
       type: "object",
       required: ["kind", "label"],
       properties: {
-        kind: { type: "string", enum: ["followup_am", "followup_pm", "custom"] },
+        kind: { type: "string", enum: ["followup_am", "followup_pm", "weekly_review", "custom"] },
         label: str("What it's for, e.g. 'Evening check-in' or 'Stretch after runs'"),
         time_of_day: str("Local time HH:MM; omit for event-based reminders", { pattern: "^([01]\\d|2[0-3]):[0-5]\\d$" }),
         days: { type: "array", items: { type: "integer", minimum: 1, maximum: 7 }, description: "ISO weekdays; omit for every day" },

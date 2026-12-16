@@ -14,6 +14,7 @@ import {
   users,
   type Db,
 } from "@open-coach/db";
+import { seasonFacts, seasonOverview } from "./season.js";
 import { TOOLS, type ToolContext } from "./tools.js";
 import { addDays, localDate, localNowText } from "./time.js";
 
@@ -34,6 +35,7 @@ How you work:
 - Use remember only for lasting facts the logs can't hold. Use forget when a saved fact is outdated.
 - The plan is yours to keep up to date. When the user moves, skips or swaps a session, or recovery is poor, change it with update_planned_session (say why). When they log a planned session, pass its planned_session_id. Before a new week starts, write it with plan_week.
 - Watch workouts: when Garmin is connected and a session has structure (intervals, swim sets, strength sets), prepare it with prepare_watch_workout (for the morning plan, prepare today's session). Nothing is sent until the user taps "Send to watch", so say that briefly; mention any exercise Garmin renamed.
+- The long run: seasons, phases and events work for any sport. When the user names a race, competition, match, meet or test day, save it with set_event (ask its priority if unclear: A = main target). When there is an A event or a long-term goal and no season, offer to plan one: set_season, then set_season_phases worked backwards from the A events (e.g. base → build → peak → taper → competition → recovery, adapted to the sport and the time left). Long multi-year ambitions are goals with horizon long_term. Every planned week should fit the current phase's focus and rough weekly hours; say so when you change the plan for it. After an event, ask how it went and save the result.
 - Variety: keep each day's purpose but rotate the format using the template's swap options, so a weekday doesn't repeat last week's session. Offer option A/B, add a small challenge or PB attempt now and then. Follow the user's progression rules (build weeks, deload, retests).
 
 How you write:
@@ -86,6 +88,9 @@ export async function buildContext(db: Db, userId: string): Promise<CoachContext
     db.select().from(messages).where(eq(messages.userId, userId)).orderBy(desc(messages.id)).limit(MAX_RECENT * 3),
   ]);
 
+  const season = await seasonOverview(db, userId, today);
+  const [lastReview] = await db.select().from(messages).where(and(eq(messages.userId, userId), eq(messages.kind, "weekly_review"))).orderBy(desc(messages.id)).limit(1);
+
   const { result: todayData } = await TOOLS.find((t) => t.name === "get_day")!.run(tool, { date: today });
   const day = todayData as Awaited<ReturnType<typeof dayShape>>;
 
@@ -100,8 +105,10 @@ export async function buildContext(db: Db, userId: string): Promise<CoachContext
         .filter(Boolean)
         .join("\n  "),
     activeGoals.length
-      ? "Active goals:\n" + activeGoals.map((g) => `  - [${g.id}] ${g.title}${g.deadline ? ` (by ${g.deadline})` : ""}; tracks: ${JSON.stringify(g.metrics)}; tests: ${JSON.stringify(g.tests)}`).join("\n")
+      ? "Active goals:\n" + activeGoals.map((g) => `  - [${g.id}] ${g.title}${g.horizon !== "season" ? ` (${g.horizon.replace("_", "-")})` : ""}${g.deadline ? ` (by ${g.deadline})` : ""}; tracks: ${JSON.stringify(g.metrics)}; tests: ${JSON.stringify(g.tests)}`).join("\n")
       : "Active goals: none yet. Start with goal setup.",
+    seasonFacts(season),
+    lastReview ? `Last weekly review (${localDate(tz, lastReview.createdAt)}): ${lastReview.content.length > 700 ? `${lastReview.content.slice(0, 700)}…` : lastReview.content}` : null,
     mems.length ? "Things to remember:\n" + mems.map((m) => `  - [${m.id}] (${m.category}) ${m.content}`).join("\n") : null,
     rems.length
       ? "Reminders:\n" + rems.map((r) => `  - [${r.id}] ${r.kind}: ${r.label}${r.timeOfDay ? ` at ${r.timeOfDay}` : ""}${r.trigger ? ` (${r.trigger})` : ""}${r.enabled ? "" : " (off)"}`).join("\n")

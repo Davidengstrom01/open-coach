@@ -8,6 +8,9 @@ import {
   memories,
   nutritionTargets,
   plannedSessions,
+  seasons,
+  seasonPhases,
+  events,
   profiles,
   reminders,
   tests,
@@ -32,6 +35,9 @@ const TABLES = {
   health_days: { table: healthDays, key: ["userId", "date"] },
   profiles: { table: profiles, key: ["userId"] },
   planned_sessions: { table: plannedSessions, key: ["id"] },
+  seasons: { table: seasons, key: ["id"] },
+  season_phases: { table: seasonPhases, key: ["id"] },
+  events: { table: events, key: ["id"] },
 } as const;
 
 export type AuditTable = keyof typeof TABLES;

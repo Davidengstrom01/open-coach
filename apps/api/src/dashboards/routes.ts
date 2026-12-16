@@ -3,6 +3,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import {
   goals,
   healthDays,
+  messages,
   meals,
   nutritionTargets,
   plannedSessions,
@@ -13,6 +14,7 @@ import {
   type Db,
 } from "@open-coach/db";
 import { addDays, localDate } from "../coach/time.js";
+import { seasonOverview } from "../coach/season.js";
 
 /** Monday of the week that contains `date` (YYYY-MM-DD). */
 export function weekStart(date: string): string {
@@ -100,9 +102,26 @@ export async function dashboardRoutes(app: FastifyInstance, deps: { db: Db }) {
     };
 
     const thisWeek = sessions.filter((s) => s.date >= monday);
+    const o = await seasonOverview(db, u, t);
+    const [review] = await db.select().from(messages).where(and(eq(messages.userId, u), eq(messages.kind, "weekly_review"))).orderBy(desc(messages.id)).limit(1);
+    const ev = (e: (typeof o.upcoming)[number] | (typeof o.recent)[number]) => ({ id: e.id, name: e.name, date: e.date, sport: e.sport, priority: e.priority, format: e.format, target: e.target, result: e.result, status: e.status });
     return {
       today: t,
-      goals: activeGoals.map((g) => ({ id: g.id, title: g.title, deadline: g.deadline, tests: (g.tests as string[]) ?? [], metrics: (g.metrics as string[]) ?? [], results: goalTests(g) })),
+      season: o.season
+        ? {
+            name: o.season.name,
+            startsOn: o.season.startsOn,
+            endsOn: o.season.endsOn,
+            focus: o.season.focus,
+            isCurrent: o.season.isCurrent,
+            phase: o.phase && { name: o.phase.name, kind: o.phase.kind, focus: o.phase.focus, week: o.phase.week, weeks: o.phase.weeks, endsOn: o.phase.endsOn, weeklyHours: o.phase.weeklyHours },
+            phases: o.phases.map((p) => ({ name: p.name, kind: p.kind, startsOn: p.startsOn, endsOn: p.endsOn, focus: p.focus })),
+          }
+        : null,
+      events: o.upcoming.map((e) => ({ ...ev(e), daysTo: e.daysTo })),
+      pastEvents: o.recent.map(ev),
+      review: review ? { at: review.createdAt, content: review.content } : null,
+      goals: activeGoals.map((g) => ({ id: g.id, title: g.title, horizon: g.horizon, deadline: g.deadline, tests: (g.tests as string[]) ?? [], metrics: (g.metrics as string[]) ?? [], results: goalTests(g) })),
       loadWeeks,
       week: { sessions: thisWeek.length, minutes: Math.round(thisWeek.reduce((a, s) => a + (s.durationS ?? 0), 0) / 60), plannedLeft: planned.filter((p) => p.date >= t && p.date <= addDays(monday, 6) && p.status === "planned" && p.sport !== "rest").length, days },
       upcoming: planned.filter((p) => p.date >= t).map((p) => ({ id: p.id, date: p.date, sport: p.sport, title: p.title, purpose: p.purpose, status: p.status, details: (p.details as { description?: string })?.description ?? null, reason: (p.details as { change_reason?: string })?.change_reason ?? null, watch: watchSummary(p.details) })),

@@ -81,9 +81,23 @@ interface GoalResult {
   count: number;
 }
 
+interface EventItem { id: string; name: string; date: string; sport: string | null; priority: string; format: string | null; target: string | null; result: string | null; status: string; daysTo?: number }
+interface SeasonData {
+  name: string;
+  startsOn: string;
+  endsOn: string;
+  focus: string | null;
+  isCurrent: boolean;
+  phase: { name: string; kind: string; focus: string | null; week: number; weeks: number; endsOn: string; weeklyHours: number | null } | null;
+  phases: { name: string; kind: string; startsOn: string; endsOn: string; focus: string | null }[];
+}
 interface TrainingData {
   today: string;
-  goals: { id: string; title: string; deadline: string | null; tests: string[]; metrics: string[]; results: GoalResult[] }[];
+  season: SeasonData | null;
+  events: EventItem[];
+  pastEvents: EventItem[];
+  review: { at: string; content: string } | null;
+  goals: { id: string; title: string; horizon: string; deadline: string | null; tests: string[]; metrics: string[]; results: GoalResult[] }[];
   loadWeeks: { start: string; load: number; km: number }[];
   week: { sessions: number; minutes: number; plannedLeft: number; days: { date: string; done: { sport: string; title: string | null }[]; planned: { sport: string | null; title: string; status: string }[] }[] };
   upcoming: { id: string; date: string; sport: string | null; title: string; purpose: string | null; status: string; details: string | null; reason: string | null; watch: { status: "ready" | "sent"; name: string; minutes: number; warnings: string[] } | null }[];
@@ -130,6 +144,122 @@ function WatchButton({ id, watch, onDone }: { id: string; watch: NonNullable<Tra
   );
 }
 
+/** "1 Nov", or "1 Nov 2027" when asked for the year. */
+const dayMonth = (d: string, year = false) => new Date(`${d}T12:00:00`).toLocaleDateString([], { day: "numeric", month: "short", ...(year && { year: "numeric" }) });
+const dayNum = (d: string) => Date.parse(`${d}T12:00:00Z`) / 86_400_000;
+const countdown = (n: number) => (n === 0 ? "today" : n === 1 ? "tomorrow" : n < 21 ? `in ${n} days` : `in ${Math.round(n / 7)} weeks`);
+
+/** The season as a bar of phases with today and the events marked; the list below is its table view. */
+function Season({ s, events, today }: { s: SeasonData; events: EventItem[]; today: string }) {
+  const start = dayNum(s.startsOn);
+  const span = dayNum(s.endsOn) - start + 1;
+  const pct = (d: string) => Math.min(100, Math.max(0, ((dayNum(d) - start) / span) * 100));
+  const inSeason = events.filter((e) => e.date >= s.startsOn && e.date <= s.endsOn);
+  return (
+    <section className="card">
+      <div className="row">
+        <h2>{s.name}</h2>
+        <span className="muted small">{dayMonth(s.startsOn, true)} – {dayMonth(s.endsOn, true)}</span>
+      </div>
+      {s.phase ? (
+        <p>
+          <strong className="ink">{s.phase.name}</strong> · week {s.phase.week} of {s.phase.weeks}
+          {s.phase.weeklyHours ? ` · about ${s.phase.weeklyHours} h/week` : ""}
+          {s.phase.focus ? <><br />{s.phase.focus}</> : null}
+        </p>
+      ) : (
+        <p>{s.isCurrent ? "No phase set for today. Ask the coach to plan the phases." : `Starts ${shortDate(s.startsOn)}.`}{s.focus ? ` ${s.focus}` : ""}</p>
+      )}
+      {s.phases.length > 0 && (
+        <div className="season-bar" role="img" aria-label={`Season phases: ${s.phases.map((p) => p.name).join(", ")}`}>
+          <div className="season-events">
+            {inSeason.map((e) => (
+              <span key={e.id} className={`season-event p${e.priority}`} style={{ left: `${pct(e.date)}%` }} title={`${e.name} · ${shortDate(e.date)} · ${e.priority}`}>
+                {e.priority}
+              </span>
+            ))}
+          </div>
+          <div className="season-phases">
+            {s.phases.map((p) => {
+              const current = s.phase?.name === p.name && p.startsOn <= today && p.endsOn >= today;
+              return (
+                <span
+                  key={p.startsOn}
+                  className={`season-phase${current ? " current" : ""}`}
+                  style={{ left: `${pct(p.startsOn)}%`, width: `calc(${pct(p.endsOn) - pct(p.startsOn) + 100 / span}% - 2px)` }}
+                  title={`${p.name}: ${shortDate(p.startsOn)} – ${shortDate(p.endsOn)}`}
+                >
+                  {p.name}
+                </span>
+              );
+            })}
+            {s.isCurrent && <span className="season-today" style={{ left: `${pct(today)}%` }} aria-hidden="true" />}
+          </div>
+        </div>
+      )}
+      {s.phases.length > 0 && (
+        <ul className="list phases">
+          {s.phases.map((p) => (
+            <li key={p.startsOn} className={s.phase?.name === p.name ? "current" : ""}>
+              <span>{p.name}{p.focus ? <span className="muted"> · {p.focus}</span> : null}</span>
+              <span className="muted small nowrap">{p.startsOn === p.endsOn ? dayMonth(p.startsOn) : `${dayMonth(p.startsOn)} – ${dayMonth(p.endsOn)}`}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function Events({ events, past }: { events: EventItem[]; past: EventItem[] }) {
+  if (!events.length && !past.length) return null;
+  return (
+    <section className="card">
+      <h2>Events</h2>
+      <ul className="list">
+        {events.map((e) => (
+          <li key={e.id} className="event">
+            <span className={`prio p${e.priority}`} aria-label={`Priority ${e.priority}`}>{e.priority}</span>
+            <span className="list-main">
+              <strong>{e.name}</strong>
+              <span className="muted">{[e.format, e.target && `target ${e.target}`].filter(Boolean).join(" · ")}</span>
+            </span>
+            <span className="list-value">
+              {shortDate(e.date)}
+              <span className="muted small">{countdown(e.daysTo ?? 0)}</span>
+            </span>
+          </li>
+        ))}
+        {past.map((e) => (
+          <li key={e.id} className="event past">
+            <span className={`prio p${e.priority}`} aria-label={`Priority ${e.priority}`}>{e.priority}</span>
+            <span className="list-main">
+              <strong>{e.name}</strong>
+              <span className="muted">{e.result ?? (e.status === "planned" ? "Tell the coach how it went" : e.status.toUpperCase())}</span>
+            </span>
+            <span className="list-value muted small">{shortDate(e.date)}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function Review({ review }: { review: NonNullable<TrainingData["review"]> }) {
+  const [all, setAll] = useState(false);
+  const long = review.content.length > 420;
+  return (
+    <section className="card">
+      <div className="row">
+        <h2>Weekly review</h2>
+        <span className="muted small">{new Date(review.at).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })}</span>
+      </div>
+      <p className="review">{long && !all ? `${review.content.slice(0, 400).trimEnd()}…` : review.content}</p>
+      {long && <button className="link" onClick={() => setAll(!all)}>{all ? "Show less" : "Show all"}</button>}
+    </section>
+  );
+}
+
 function Training() {
   const { data: d, error, reload } = useData<TrainingData>("training");
   const [open, setOpen] = useState<string | null>(null);
@@ -142,6 +272,17 @@ function Training() {
             <Stat label="Planned left" value={String(d!.week.plannedLeft)} note="this week" />
           </div>
 
+          {d!.season ? (
+            <Season s={d!.season} events={d!.events} today={d!.today} />
+          ) : (
+            <section className="card">
+              <h2>Season</h2>
+              <p>No season planned yet. Tell the coach about a race, competition or bigger goal, and it can plan the season around it.</p>
+            </section>
+          )}
+          <Events events={d!.events} past={d!.pastEvents} />
+          {d!.review && <Review review={d!.review} />}
+
           {d!.goals.length > 0 && (
             <section className="card">
               <h2>Goals</h2>
@@ -151,7 +292,12 @@ function Training() {
                   return (
                     <li key={g.id} className="goal">
                       <strong>{g.title}</strong>
-                      {g.deadline && <span className="muted small"> · by {shortDate(g.deadline)}</span>}
+                      {(g.horizon === "long_term" || g.deadline) && (
+                        <span className="goal-meta">
+                          {g.horizon === "long_term" && <span className="tag">Long-term</span>}
+                          {g.deadline && <span className="muted small">by {dayMonth(g.deadline, true)}</span>}
+                        </span>
+                      )}
                       {g.results.map((r) => {
                         const better = r.count > 1 && r.latest.value !== r.first.value;
                         return (

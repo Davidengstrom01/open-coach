@@ -43,6 +43,13 @@
       "when": 1797431613779,
       "tag": "0005_foods",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797433321612,
+      "tag": "0006_seasons",
+      "breakpoints": true
     }
   ]
 }

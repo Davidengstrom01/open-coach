@@ -16,8 +16,12 @@ Dashboards above the chat show your progress.
 - **Any sport.** Running, swimming, strength, swimrun, cycling: goals, plans and tests are yours to set.
 - **Plans that adapt.** It writes your week, moves or swaps sessions after a bad night, and follows
   your build, deload and retest rules.
-- **Morning plan and evening follow-up.** Scheduled check-ins in the chat, and as phone notifications
-  if you want.
+- **Morning plan, evening follow-up and a weekly review.** Scheduled check-ins in the chat (and as phone
+  notifications if you want). On Sunday evening the coach reviews the week against the plan and last
+  week, then makes sure next week fits.
+- **Seasons and long-term goals.** Tell it about a race, match, meet or test day and it plans the season
+  backwards from it: phases like base, build, peak, taper and recovery, adapted to your sport. Multi-year
+  ambitions are kept as long-term goals.
 - **Garmin sync.** Sleep, HRV, resting heart rate, Body Battery, readiness and workouts arrive on their
   own. Structured workouts go to your watch when you tap **Send to watch**.
 - **Food logging that's actually accurate.**

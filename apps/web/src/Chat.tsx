@@ -14,11 +14,11 @@ interface Msg {
   imageId?: string;
   /** Local preview while the photo is uploading. */
   localImage?: string;
-  kind?: "followup_am" | "followup_pm" | "reminder";
+  kind?: "followup_am" | "followup_pm" | "reminder" | "weekly_review";
   action?: { type: "send_workout"; plannedSessionId: string; sent: boolean };
 }
 
-const KIND_LABEL = { followup_am: "Morning plan", followup_pm: "Evening follow-up", reminder: "Reminder" } as const;
+const KIND_LABEL = { followup_am: "Morning plan", followup_pm: "Evening follow-up", reminder: "Reminder", weekly_review: "Weekly review" } as const;
 
 interface Today {
   diet: { kcal: number; kcalTarget: number | null; proteinG: number; proteinTarget: number | null; waterMl: number; waterTarget: number | null };

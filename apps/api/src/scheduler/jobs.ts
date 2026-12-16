@@ -1,5 +1,5 @@
 import { and, eq, gte, lt } from "drizzle-orm";
-import { dailySummaries, garminAccounts, messages, reminders, users, type Db } from "@open-coach/db";
+import { appConfig, dailySummaries, garminAccounts, messages, reminders, users, type Db } from "@open-coach/db";
 import { runGarminSync } from "../garmin/sync.js";
 import { runFoodSync } from "../food/livsmedelsverket.js";
 import { buildContext } from "../coach/context.js";
@@ -19,7 +19,7 @@ export interface JobDeps {
 }
 
 /** What the coach is asked at each scheduled moment. Not shown to the user. */
-const INSTRUCTIONS: Record<"followup_am" | "followup_pm" | "custom", (label: string) => string> = {
+const INSTRUCTIONS: Record<"followup_am" | "followup_pm" | "weekly_review" | "custom", (label: string) => string> = {
   followup_am: (label) =>
     `[Scheduled morning check-in: "${label}". The user didn't write this; you are starting the conversation.] ` +
     "Send today's plan in one message: the session from the plan (or rest), adjusted to last night's recovery data if it was poor, " +
@@ -28,11 +28,29 @@ const INSTRUCTIONS: Record<"followup_am" | "followup_pm" | "custom", (label: str
     `[Scheduled evening follow-up: "${label}". The user didn't write this; you are starting the conversation.] ` +
     "Ask how today went in one short, friendly message: what they did (minutes, distance, RPE, how it felt), food, water and weight if measured. " +
     "Mention what is already logged today so they don't repeat it. Don't log anything until they answer.",
+  weekly_review: (label) =>
+    `[Scheduled weekly review: "${label}". The user didn't write this; you are starting the conversation.] ` +
+    "First call get_week_summary for this week. Then write the review in one message: what got done against the plan and last week (with the numbers), " +
+    "one or two wins, what to adjust (recovery, food, missed sessions), and progress towards the goals, the current season phase and the next event. " +
+    "Then make sure next week fits the phase: if next week has no planned sessions, write it with plan_week; if it does, adjust it only when this week calls for it, and say what changed. " +
+    "End with one question about next week (availability, how the body feels). Keep it short and specific, with headings only if it gets long.",
   custom: (label) => `[Reminder the user asked for: "${label}". The user didn't write this.] Send it as one short, friendly message.`,
 };
 
-const TITLES: Record<string, string> = { followup_am: "Today's plan", followup_pm: "How did today go?", custom: "Reminder" };
-const REPLY_KIND: Record<string, MessageKind> = { followup_am: "followup_am", followup_pm: "followup_pm", custom: "reminder" };
+const TITLES: Record<string, string> = { followup_am: "Today's plan", followup_pm: "How did today go?", weekly_review: "Your week", custom: "Reminder" };
+const REPLY_KIND: Record<string, MessageKind> = { followup_am: "followup_am", followup_pm: "followup_pm", weekly_review: "weekly_review", custom: "reminder" };
+
+/** Everyone gets a Sunday 19:00 weekly review once; after that it's theirs to move or delete. */
+export async function ensureWeeklyReview(db: JobDeps["db"]) {
+  for (const u of await db.select().from(users)) {
+    const key = `weekly_review_seeded:${u.id}`;
+    const [done] = await db.select().from(appConfig).where(eq(appConfig.key, key));
+    if (done) continue;
+    const [has] = await db.select().from(reminders).where(and(eq(reminders.userId, u.id), eq(reminders.kind, "weekly_review")));
+    if (!has) await db.insert(reminders).values({ userId: u.id, kind: "weekly_review", label: "Weekly review", timeOfDay: "19:00", days: [7] });
+    await db.insert(appConfig).values({ key, value: new Date().toISOString() }).onConflictDoNothing();
+  }
+}
 
 /** Retry a failed check-in at most this often (e.g. while a local model is down). */
 const RETRY_MS = 5 * 60 * 1000;
@@ -145,6 +163,7 @@ export function startScheduler(deps: JobDeps): () => void {
     if (running) return;
     running = true;
     try {
+      await ensureWeeklyReview(deps.db);
       await runDueReminders(deps);
       await runGarminSyncs(deps);
       await runDailySummaries(deps);

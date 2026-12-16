@@ -92,6 +92,9 @@ export const goals = pgTable(
     /** Benchmark tests that show progress. */
     tests: jsonb("tests").notNull().default(sql`'[]'::jsonb`),
     status: goalStatus("status").notNull().default("active"),
+    /** long_term: a multi-season ambition; season: this season; short_term: weeks. */
+    horizon: text("horizon").notNull().default("season"),
+    seasonId: uuid("season_id"),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -107,7 +110,7 @@ export const settings = pgTable("settings", {
   updatedAt: updatedAt(),
 });
 
-export const reminderKind = pgEnum("reminder_kind", ["followup_am", "followup_pm", "custom"]);
+export const reminderKind = pgEnum("reminder_kind", ["followup_am", "followup_pm", "weekly_review", "custom"]);
 
 export const reminders = pgTable(
   "reminders",
@@ -324,6 +327,7 @@ export const messageKind = pgEnum("message_kind", [
   "followup_pm",
   "reminder",
   "receipt",
+  "weekly_review",
 ]);
 
 /** Every message in the one continuous chat. Kept forever unless the user deletes it. */
@@ -530,4 +534,68 @@ export const foods = pgTable(
     updatedAt: updatedAt(),
   },
   (t) => [index("foods_search_trgm_idx").using("gin", t.search.op("gin_trgm_ops"))],
+);
+
+// ---------- Seasons, phases and events (any sport) ----------
+
+/** A training season: a period built around a few target events or goals. */
+export const seasons = pgTable(
+  "seasons",
+  {
+    id: id(),
+    userId: userId(),
+    name: text("name").notNull(),
+    sport: text("sport"),
+    startsOn: date("starts_on").notNull(),
+    endsOn: date("ends_on").notNull(),
+    focus: text("focus"),
+    notes: text("notes"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index("seasons_user_idx").on(t.userId, t.startsOn)],
+);
+
+/** A block of a season: base, build, peak, taper, competition, recovery, off-season or anything else. */
+export const seasonPhases = pgTable(
+  "season_phases",
+  {
+    id: id(),
+    userId: userId(),
+    seasonId: uuid("season_id").notNull().references(() => seasons.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    kind: text("kind").notNull().default("other"),
+    startsOn: date("starts_on").notNull(),
+    endsOn: date("ends_on").notNull(),
+    focus: text("focus"),
+    weeklyHours: real("weekly_hours"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index("season_phases_season_idx").on(t.seasonId, t.startsOn)],
+);
+
+/** A race, competition, test day, trip or other date to train towards. */
+export const events = pgTable(
+  "events",
+  {
+    id: id(),
+    userId: userId(),
+    seasonId: uuid("season_id").references(() => seasons.id, { onDelete: "set null" }),
+    goalId: uuid("goal_id").references(() => goals.id, { onDelete: "set null" }),
+    name: text("name").notNull(),
+    date: date("date").notNull(),
+    sport: text("sport"),
+    /** A = the main target, B = important, C = training race or tune-up. */
+    priority: text("priority").notNull().default("B"),
+    format: text("format"),
+    location: text("location"),
+    target: text("target"),
+    result: text("result"),
+    status: text("status").notNull().default("planned"),
+    notes: text("notes"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index("events_user_date_idx").on(t.userId, t.date)],
 );
