@@ -394,7 +394,7 @@ export const dailySummaries = pgTable(
 
 // ---------- AI providers and audit ----------
 
-export const aiProviderKind = pgEnum("ai_provider_kind", ["anthropic", "openai", "openai_compatible"]);
+export const aiProviderKind = pgEnum("ai_provider_kind", ["anthropic", "openai", "openai_compatible", "gemini"]);
 
 export const aiProviders = pgTable("ai_providers", {
   id: id(),

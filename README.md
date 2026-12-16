@@ -41,6 +41,9 @@ Right after pairing, the app asks which AI the coach should use. The key is chec
 encrypted on the server; the phone only ever sees its last 4 characters. Change it any time on the home screen.
 
 - **Claude** (recommended): defaults to the small, low-cost Claude Haiku 5.5; bigger models are in the list.
+- **Gemini**: a Google AI Studio key (aistudio.google.com → Get API key). The free tier works without
+  paying, within daily limits; on the free tier Google may use your messages to improve its products.
+  Defaults to the newest stable Flash model.
 - **ChatGPT**: an OpenAI API key.
 - **Ollama on this server**: `./scripts/install.sh --with-ollama` (optionally `--ollama-model <name>`,
   default `qwen3:8b`, about 5 GB). Ollama runs on the machine itself, not in Docker, so it can use an

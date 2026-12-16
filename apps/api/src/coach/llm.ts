@@ -1,6 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 import OpenAI from "openai";
-import type { ProviderKind } from "../ai/providers.js";
+import { GEMINI_BASE_URL, type ProviderKind } from "../ai/providers.js";
 import type { CoachContext } from "./context.js";
 
 export interface LlmConfig {
@@ -94,7 +94,7 @@ async function runAnthropic(cfg: LlmConfig, ctx: CoachContext, userText: string,
 async function runOpenAI(cfg: LlmConfig, ctx: CoachContext, userText: string, exec: ExecuteTool): Promise<TurnResult> {
   const client = new OpenAI({
     apiKey: cfg.apiKey || "not-needed",
-    baseURL: cfg.kind === "openai_compatible" ? (cfg.baseUrl ?? undefined) : undefined,
+    baseURL: cfg.kind === "openai_compatible" ? (cfg.baseUrl ?? undefined) : cfg.kind === "gemini" ? (cfg.baseUrl ?? GEMINI_BASE_URL) : undefined,
     timeout: TIMEOUT_MS,
   });
   const tools: OpenAI.Chat.Completions.ChatCompletionTool[] = ctx.tools.map((t) => ({
@@ -144,12 +144,12 @@ const noReasoningParam = new Set<string>();
  */
 async function createCompletion(client: OpenAI, cfg: LlmConfig, body: OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming) {
   const key = cfg.baseUrl ?? "";
-  if (cfg.kind !== "openai_compatible" || noReasoningParam.has(key)) return client.chat.completions.create(body);
+  if ((cfg.kind !== "openai_compatible" && cfg.kind !== "gemini") || noReasoningParam.has(`${cfg.kind}:${key}:${cfg.model}`)) return client.chat.completions.create(body);
   try {
     return await client.chat.completions.create({ ...body, reasoning_effort: "none" as OpenAI.ReasoningEffort });
   } catch (err) {
     if (err instanceof OpenAI.BadRequestError) {
-      noReasoningParam.add(key);
+      noReasoningParam.add(`${cfg.kind}:${key}:${cfg.model}`);
       return client.chat.completions.create(body);
     }
     throw err;

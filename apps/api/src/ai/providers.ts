@@ -1,7 +1,10 @@
 import Anthropic from "@anthropic-ai/sdk";
 import OpenAI from "openai";
 
-export type ProviderKind = "anthropic" | "openai" | "openai_compatible";
+export type ProviderKind = "anthropic" | "openai" | "openai_compatible" | "gemini";
+
+/** Google's OpenAI-compatible endpoint for Gemini. */
+export const GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/";
 
 export interface ProviderConfig {
   kind: ProviderKind;
@@ -25,6 +28,7 @@ export const PROVIDER_LABEL: Record<ProviderKind, string> = {
   anthropic: "Claude (Anthropic)",
   openai: "ChatGPT (OpenAI)",
   openai_compatible: "Local or other (OpenAI-compatible)",
+  gemini: "Gemini (Google)",
 };
 
 export class ProviderCheckError extends Error {
@@ -34,6 +38,18 @@ export class ProviderCheckError extends Error {
 }
 
 const CHECK_TIMEOUT_MS = 15_000;
+
+/** Gemini's list also has embedding, image, video and speech models; ids come as "models/…". */
+const GEMINI_NOT_CHAT = /(embedding|imagen|veo|tts|aqa|image|audio|live|learnlm|robotics|computer-use)/i;
+
+/** Prefer the newest stable Flash model: fast, and on Google's free tier. */
+export function geminiDefaultFirst(ids: string[]): string[] {
+  const score = (id: string) => {
+    const v = Number(/gemini-(\d+(?:\.\d+)?)/.exec(id)?.[1] ?? 0);
+    return (/flash/.test(id) && !/lite/.test(id) ? 1000 : 0) + (/preview|exp/.test(id) ? 0 : 100) + v;
+  };
+  return [...ids].sort((a, b) => score(b) - score(a) || a.localeCompare(b));
+}
 
 /** OpenAI's list includes embedding, audio and image models the coach can't chat with. */
 const NOT_CHAT = /(embed|tts|whisper|dall-e|davinci|babbage|moderation|image|audio|realtime|transcribe|search|computer-use)/i;
@@ -52,12 +68,17 @@ export async function listModels(cfg: ProviderConfig): Promise<string[]> {
     }
     const client = new OpenAI({
       apiKey: cfg.apiKey || "not-needed", // local servers usually ignore the key
-      baseURL: cfg.kind === "openai_compatible" ? cfg.baseUrl : undefined,
+      baseURL: cfg.kind === "openai_compatible" ? cfg.baseUrl : cfg.kind === "gemini" ? (cfg.baseUrl ?? GEMINI_BASE_URL) : undefined,
       timeout: CHECK_TIMEOUT_MS,
       maxRetries: 0,
     });
     const ids: string[] = [];
     for await (const m of client.models.list()) ids.push(m.id);
+    if (cfg.kind === "gemini") {
+      const gem = [...new Set(ids.map((id) => id.replace(/^models\//, "")))].filter((id) => /^gemini/.test(id) && !GEMINI_NOT_CHAT.test(id));
+      if (!gem.length) throw new ProviderCheckError("no_models");
+      return geminiDefaultFirst(gem);
+    }
     const chat = (cfg.kind === "openai" ? ids.filter((id) => !NOT_CHAT.test(id)) : ids).sort();
     if (!chat.length) throw new ProviderCheckError("no_models");
     const ollama = localOllama();

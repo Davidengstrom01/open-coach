@@ -10,7 +10,7 @@ export interface AiDeps {
   listModels: (cfg: ProviderConfig) => Promise<string[]>;
 }
 
-const kinds = ["anthropic", "openai", "openai_compatible"] as const;
+const kinds = ["anthropic", "openai", "openai_compatible", "gemini"] as const;
 const providerBody = {
   type: "object",
   required: ["kind"],

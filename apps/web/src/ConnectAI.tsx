@@ -1,16 +1,17 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { api, errorText } from "./api.ts";
 
-export type ProviderKind = "anthropic" | "openai" | "openai_compatible";
+export type ProviderKind = "anthropic" | "openai" | "openai_compatible" | "gemini";
 export interface AiStatus {
   configured: boolean;
   provider?: { kind: ProviderKind; label: string; model: string; baseUrl: string | null; keyHint: string | null };
 }
 
-type Choice = "anthropic" | "openai" | "ollama" | "other";
+type Choice = "anthropic" | "gemini" | "openai" | "ollama" | "other";
 
 const CHOICES: { id: Choice; title: string; text: string }[] = [
   { id: "anthropic", title: "Claude", text: "Recommended. Needs an Anthropic API key; small models cost very little." },
+  { id: "gemini", title: "Gemini", text: "Google's free tier works without paying (with daily limits). On the free tier, Google may use your messages to improve its products." },
   { id: "openai", title: "ChatGPT", text: "Needs an OpenAI API key." },
   { id: "ollama", title: "Ollama on this server", text: "Runs on your own server. Free and private, but slower and less capable." },
   { id: "other", title: "Other local model", text: "Any OpenAI-compatible server, such as Ollama or LM Studio on another machine." },
@@ -19,6 +20,7 @@ const CHOICES: { id: Choice; title: string; text: string }[] = [
 const KEY_HELP: Partial<Record<Choice, { url: string; where: string }>> = {
   anthropic: { url: "https://console.anthropic.com/settings/keys", where: "console.anthropic.com → API keys" },
   openai: { url: "https://platform.openai.com/api-keys", where: "platform.openai.com → API keys" },
+  gemini: { url: "https://aistudio.google.com/apikey", where: "aistudio.google.com → Get API key" },
 };
 
 export function ConnectAI({ first, onDone }: { first: boolean; onDone: (s: AiStatus) => void }) {
@@ -44,7 +46,7 @@ export function ConnectAI({ first, onDone }: { first: boolean; onDone: (s: AiSta
   };
 
   const body = () => {
-    const kind: ProviderKind = choice === "anthropic" ? "anthropic" : choice === "openai" ? "openai" : "openai_compatible";
+    const kind: ProviderKind = choice === "anthropic" ? "anthropic" : choice === "openai" ? "openai" : choice === "gemini" ? "gemini" : "openai_compatible";
     return {
       kind,
       ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
@@ -78,7 +80,7 @@ export function ConnectAI({ first, onDone }: { first: boolean; onDone: (s: AiSta
     void run(async () => onDone(await api<AiStatus>("/api/ai/provider", { ...body(), model }, "PUT")));
   };
 
-  const needsKey = choice === "anthropic" || choice === "openai";
+  const needsKey = choice === "anthropic" || choice === "openai" || choice === "gemini";
   const help = choice ? KEY_HELP[choice] : undefined;
 
   return (

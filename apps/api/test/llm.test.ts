@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { CoachContext } from "../src/coach/context.js";
 import { runTurn, stripThinking } from "../src/coach/llm.js";
 import { TOOLS } from "../src/coach/tools.js";
+import { geminiDefaultFirst, listModels } from "../src/ai/providers.js";
 
 /** A local stand-in for the provider APIs: replies from a script and records what it was sent. */
 let script: unknown[] = [];
@@ -99,5 +100,40 @@ describe("local reasoning models", () => {
     expect(stripThinking("<think>The user wants water logged.</think>\n\nLogged 250 ml.")).toBe("Logged 250 ml.");
     expect(stripThinking("<think>cut off mid-thought")).toBe("");
     expect(stripThinking("Plain answer")).toBe("Plain answer");
+  });
+});
+
+describe("Gemini (OpenAI-compatible endpoint)", () => {
+  it("lists only chat models, newest stable Flash first", async () => {
+    seen.length = 0;
+    script = [
+      {
+        object: "list",
+        data: ["models/gemini-2.0-flash", "models/gemini-2.5-flash", "models/gemini-2.5-flash-lite", "models/gemini-2.5-pro", "models/gemini-3.0-flash-preview", "models/text-embedding-004", "models/gemini-embedding-001", "models/imagen-4.0-generate", "models/gemini-2.5-flash-preview-tts"].map((id) => ({ id, object: "model", created: 0, owned_by: "google" })),
+      },
+    ];
+    const models = await listModels({ kind: "gemini", apiKey: "AIza-test", baseUrl: base });
+    expect(models[0]).toBe("gemini-2.5-flash");
+    expect(models).not.toContain("text-embedding-004");
+    expect(models).not.toContain("gemini-embedding-001");
+    expect(models).not.toContain("gemini-2.5-flash-preview-tts");
+    expect(models).toContain("gemini-2.5-pro");
+    expect(seen[0].url).toBe("/models");
+  });
+
+  it("orders Flash over Pro and stable over preview", () => {
+    expect(geminiDefaultFirst(["gemini-2.5-pro", "gemini-3.0-flash-preview", "gemini-3.0-flash", "gemini-2.5-flash"])[0]).toBe("gemini-3.0-flash");
+  });
+
+  it("chats with tools and asks for no long thinking", async () => {
+    seen.length = 0;
+    script = [
+      { id: "g1", object: "chat.completion", created: 0, model: "gemini-2.5-flash", choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: "Sure!" } }], usage: { prompt_tokens: 5, completion_tokens: 2, total_tokens: 7 } },
+    ];
+    const r = await runTurn({ kind: "gemini", model: "gemini-2.5-flash", apiKey: "AIza-test", baseUrl: base }, ctx, "hi", exec);
+    expect(r.text).toBe("Sure!");
+    expect(seen[0].url).toBe("/chat/completions");
+    expect(seen[0].body.reasoning_effort).toBe("none");
+    expect(seen[0].body.tools.length).toBeGreaterThan(10);
   });
 });
