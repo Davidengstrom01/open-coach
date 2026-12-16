@@ -70,6 +70,25 @@ describe.skipIf(!url)("pairing: one server, one phone (needs TEST_DATABASE_URL)"
     expect(n!.n).toBe(1);
   });
 
+  it("sessions last 14 days and renew with use", async () => {
+    const { eq } = await import("drizzle-orm");
+    const day = 24 * 60 * 60 * 1000;
+    const [s] = await db.select().from(authSessions);
+    const left = s!.expiresAt.getTime() - Date.now();
+    expect(left).toBeGreaterThan(13.9 * day);
+    expect(left).toBeLessThanOrEqual(14 * day);
+
+    await db.update(authSessions).set({ expiresAt: new Date(Date.now() + 2 * day) }).where(eq(authSessions.id, s!.id));
+    const res = await me(phone);
+    expect(res.statusCode).toBe(200);
+    expect(res.cookies.some((c) => c.name === "oc_session")).toBe(true); // cookie refreshed
+    const [renewed] = await db.select().from(authSessions);
+    expect(renewed!.expiresAt.getTime() - Date.now()).toBeGreaterThan(13.9 * day);
+
+    await db.update(authSessions).set({ expiresAt: new Date(Date.now() - 1000) }).where(eq(authSessions.id, s!.id));
+    expect((await me(phone)).statusCode).toBe(401);
+  });
+
   it("logout ends the session", async () => {
     await app.inject({ method: "POST", url: "/api/auth/logout", headers: { cookie: phone } });
     expect((await me(phone)).statusCode).toBe(401);

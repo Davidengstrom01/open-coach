@@ -4,10 +4,11 @@ import { randomToken, sha256 } from "../lib/crypto.js";
 
 export const SESSION_COOKIE = "oc_session";
 const DAY = 24 * 60 * 60 * 1000;
-/** No password to fall back on, so device sessions are long and renew on use. */
-export const SESSION_TTL_MS = 180 * DAY;
+/** The phone stays signed in while used; 14 days without use and it must pair again. */
+export const SESSION_TTL_MS = 14 * DAY;
 /** Extend a session when it has less than this left, so active devices stay signed in. */
-const RENEW_BELOW_MS = 150 * DAY;
+/** Renew at most about once a day. */
+const RENEW_BELOW_MS = 13 * DAY;
 
 export type SessionUser = typeof users.$inferSelect;
 

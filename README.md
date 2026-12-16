@@ -22,6 +22,7 @@ There are no emails or passwords.
 
 - **New phone, or signed out:** run `docker compose exec api node dist/cli.js pair` on the server and
   scan the new code (15 minutes, works once). The previous phone is signed out.
+- The phone stays signed in while you use it; after 14 days without use it needs a new code.
 - Having access to the server is what proves it's yours. Keep your phone's screen lock on.
 
 Set `APP_URL` in `.env` to the address your phone uses (for example your Tailscale HTTPS name) so the
