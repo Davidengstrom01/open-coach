@@ -151,8 +151,14 @@ fi
 
 # ---------- 3. Start ----------
 bold "3/5 Building and starting (first time takes a few minutes)"
+# Download images first, with progress, so a long download doesn't look like a hang.
+if [ "$OLLAMA" = 1 ] && ! docker image inspect ollama/ollama:latest >/dev/null 2>&1; then
+  info "downloading the Ollama image (about 2-4 GB, shown below)..."
+fi
+docker compose pull --ignore-buildable || die "couldn't download images; check the internet connection and run this again."
+info "building the app..."
 BUILD_LOG=$(mktemp)
-if ! docker compose up -d --build --quiet-pull >"$BUILD_LOG" 2>&1; then
+if ! docker compose up -d --build >"$BUILD_LOG" 2>&1; then
   tail -40 "$BUILD_LOG" >&2
   die "build or start failed; full log: $BUILD_LOG"
 fi
@@ -183,8 +189,9 @@ if [ "$MODE" = tailscale ]; then
 fi
 
 if [ "$OLLAMA" = 1 ]; then
-  info "downloading $OLLAMA_MODEL for Ollama (first time can take a while)..."
-  if docker compose exec -T ollama ollama pull "$OLLAMA_MODEL" >/dev/null 2>&1; then
+  info "downloading the $OLLAMA_MODEL model (several GB the first time, progress below)..."
+  tty=""; [ -t 0 ] && [ -t 1 ] || tty="-T"
+  if docker compose exec $tty ollama ollama pull "$OLLAMA_MODEL"; then
     info "model ready"
   else
     info "couldn't download $OLLAMA_MODEL now. Try later: docker compose exec ollama ollama pull $OLLAMA_MODEL"
