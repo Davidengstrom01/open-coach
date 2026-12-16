@@ -1,0 +1,541 @@
+import { and, asc, desc, eq, gte, inArray, lte, sql } from "drizzle-orm";
+import { Ajv, type ValidateFunction } from "ajv";
+import {
+  goals,
+  healthDays,
+  meals,
+  memories,
+  messages,
+  nutritionTargets,
+  profiles,
+  reminders,
+  strengthSets,
+  tests,
+  trainingSessions,
+  waterLogs,
+  type Db,
+} from "@open-coach/db";
+import { recordWrite } from "./audit.js";
+import { addDays } from "./time.js";
+
+export interface ToolContext {
+  db: Db;
+  userId: string;
+  tz: string;
+  today: string;
+}
+
+export interface ToolOutcome {
+  /** What the AI sees. */
+  result: unknown;
+  /** One line shown to the user in the chat ("Logged meal · 720 kcal"). Only for writes. */
+  receipt?: string;
+  /** Lets the user undo the write from the receipt. */
+  auditId?: string;
+}
+
+export interface ToolDef {
+  name: string;
+  description: string;
+  input_schema: { type: "object"; properties: Record<string, unknown>; required?: string[]; additionalProperties?: boolean };
+  run: (ctx: ToolContext, input: any) => Promise<ToolOutcome>;
+}
+
+const DATE = { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$", description: "YYYY-MM-DD in the user's time zone; omit for today" };
+const num = (description: string, extra: object = {}) => ({ type: "number", description, ...extra });
+const str = (description: string, extra: object = {}) => ({ type: "string", description, ...extra });
+
+const fmt = (n: number | null | undefined, unit: string) => (n == null ? null : `${Math.round(n * 10) / 10} ${unit}`);
+const parts = (...p: (string | null | undefined | false)[]) => p.filter(Boolean).join(" · ");
+
+async function dayData(ctx: ToolContext, date: string) {
+  const { db, userId } = ctx;
+  const [m, w, t, h, target] = await Promise.all([
+    db.select().from(meals).where(and(eq(meals.userId, userId), eq(meals.date, date))).orderBy(asc(meals.eatenAt)),
+    db.select().from(waterLogs).where(and(eq(waterLogs.userId, userId), eq(waterLogs.date, date))),
+    db.select().from(trainingSessions).where(and(eq(trainingSessions.userId, userId), eq(trainingSessions.date, date))),
+    db.select().from(healthDays).where(and(eq(healthDays.userId, userId), eq(healthDays.date, date))),
+    db
+      .select()
+      .from(nutritionTargets)
+      .where(and(eq(nutritionTargets.userId, userId), lte(nutritionTargets.validFrom, date)))
+      .orderBy(desc(nutritionTargets.validFrom))
+      .limit(1),
+  ]);
+  const sessionIds = t.map((s) => s.id);
+  const sets = sessionIds.length
+    ? await db.select().from(strengthSets).where(inArray(strengthSets.sessionId, sessionIds)).orderBy(asc(strengthSets.setIndex))
+    : [];
+  const sum = (k: "kcal" | "proteinG" | "carbsG" | "fatG") => m.reduce((a, r) => a + (Number(r[k]) || 0), 0);
+  return {
+    date,
+    meals: m.map((r) => ({ id: r.id, time: r.eatenAt, description: r.description, kcal: r.kcal, protein_g: r.proteinG, carbs_g: r.carbsG, fat_g: r.fatG })),
+    totals: { kcal: sum("kcal"), protein_g: sum("proteinG"), carbs_g: sum("carbsG"), fat_g: sum("fatG"), water_ml: w.reduce((a, r) => a + r.ml, 0) },
+    targets: target[0] ? { kcal: target[0].kcal, protein_g: target[0].proteinG, carbs_g: target[0].carbsG, fat_g: target[0].fatG, water_ml: target[0].waterMl } : null,
+    training: t.map((s) => ({
+      id: s.id,
+      sport: s.sport,
+      title: s.title,
+      duration_min: s.durationS ? Math.round(s.durationS / 60) : null,
+      distance_km: s.distanceM ? s.distanceM / 1000 : null,
+      rpe: s.rpe,
+      notes: s.notes,
+      sets: sets.filter((x) => x.sessionId === s.id).map((x) => ({ exercise: x.exercise, reps: x.reps, weight_kg: x.weightKg })),
+    })),
+    health: h[0] ?? null,
+  };
+}
+
+export const TOOLS: ToolDef[] = [
+  {
+    name: "get_day",
+    description: "Everything logged for one day: meals and totals vs targets, water, training sessions with sets, and health data.",
+    input_schema: { type: "object", properties: { date: DATE }, additionalProperties: false },
+    run: async (ctx, i) => ({ result: await dayData(ctx, i.date ?? ctx.today) }),
+  },
+  {
+    name: "get_history",
+    description:
+      "Logged data over a date range (max 92 days): training sessions, meals, health days or benchmark tests. Use for trends and questions about the past.",
+    input_schema: {
+      type: "object",
+      required: ["kind", "from"],
+      properties: { kind: { type: "string", enum: ["training", "meals", "health", "tests"] }, from: DATE, to: DATE },
+      additionalProperties: false,
+    },
+    run: async (ctx, i) => {
+      const { db, userId } = ctx;
+      const to: string = i.to ?? ctx.today;
+      const from: string = i.from < addDays(to, -92) ? addDays(to, -92) : i.from;
+      if (i.kind === "training") {
+        const rows = await db
+          .select()
+          .from(trainingSessions)
+          .where(and(eq(trainingSessions.userId, userId), gte(trainingSessions.date, from), lte(trainingSessions.date, to)))
+          .orderBy(asc(trainingSessions.date));
+        return { result: rows.map((s) => ({ id: s.id, date: s.date, sport: s.sport, title: s.title, duration_min: s.durationS ? Math.round(s.durationS / 60) : null, distance_km: s.distanceM ? s.distanceM / 1000 : null, rpe: s.rpe })) };
+      }
+      if (i.kind === "meals") {
+        const rows = await db
+          .select({ date: meals.date, kcal: sql<number>`sum(${meals.kcal})`, protein_g: sql<number>`sum(${meals.proteinG})`, n: sql<number>`count(*)` })
+          .from(meals)
+          .where(and(eq(meals.userId, userId), gte(meals.date, from), lte(meals.date, to)))
+          .groupBy(meals.date)
+          .orderBy(asc(meals.date));
+        return { result: rows };
+      }
+      if (i.kind === "health") {
+        const rows = await db
+          .select()
+          .from(healthDays)
+          .where(and(eq(healthDays.userId, userId), gte(healthDays.date, from), lte(healthDays.date, to)))
+          .orderBy(asc(healthDays.date));
+        return { result: rows.map(({ raw: _raw, userId: _u, ...r }) => r) };
+      }
+      const rows = await db
+        .select()
+        .from(tests)
+        .where(and(eq(tests.userId, userId), gte(tests.date, from), lte(tests.date, to)))
+        .orderBy(asc(tests.date));
+      return { result: rows.map((r) => ({ id: r.id, date: r.date, name: r.name, value: r.value, unit: r.unit, notes: r.notes })) };
+    },
+  },
+  {
+    name: "log_meal",
+    description:
+      "Log food or drink the user had. Estimate calories and macros yourself from the description when the user doesn't give them, and say they are estimates.",
+    input_schema: {
+      type: "object",
+      required: ["description"],
+      properties: {
+        description: str("What was eaten, e.g. 'chicken, rice and salad'"),
+        name: str("Meal name: breakfast, lunch, dinner or snack"),
+        kcal: num("Calories", { minimum: 0, maximum: 10000 }),
+        protein_g: num("Protein in grams", { minimum: 0, maximum: 1000 }),
+        carbs_g: num("Carbohydrates in grams", { minimum: 0, maximum: 2000 }),
+        fat_g: num("Fat in grams", { minimum: 0, maximum: 1000 }),
+        eaten_at: str("When, as ISO 8601 date-time; omit for now", { format: "date-time" }),
+      },
+      additionalProperties: false,
+    },
+    run: async (ctx, i) => {
+      const eatenAt = i.eaten_at ? new Date(i.eaten_at) : new Date();
+      const date = new Intl.DateTimeFormat("en-CA", { timeZone: ctx.tz }).format(eatenAt);
+      const [row] = await ctx.db
+        .insert(meals)
+        .values({ userId: ctx.userId, eatenAt, date, name: i.name, description: i.description, kcal: i.kcal != null ? Math.round(i.kcal) : null, proteinG: i.protein_g, carbsG: i.carbs_g, fatG: i.fat_g, source: "chat" })
+        .returning();
+      const auditId = await recordWrite(ctx.db, { userId: ctx.userId, tool: "log_meal", table: "meals", action: "create", before: null, after: row! });
+      return {
+        result: { logged: true, id: row!.id, date },
+        receipt: parts(`Logged ${i.name ?? "meal"}`, fmt(i.kcal, "kcal"), i.protein_g != null && `${Math.round(i.protein_g)} g protein`),
+        auditId,
+      };
+    },
+  },
+  {
+    name: "log_water",
+    description: "Log water the user drank.",
+    input_schema: { type: "object", required: ["ml"], properties: { ml: num("Millilitres", { minimum: 1, maximum: 5000 }) }, additionalProperties: false },
+    run: async (ctx, i) => {
+      const [row] = await ctx.db.insert(waterLogs).values({ userId: ctx.userId, date: ctx.today, ml: Math.round(i.ml) }).returning();
+      const auditId = await recordWrite(ctx.db, { userId: ctx.userId, tool: "log_water", table: "water_logs", action: "create", before: null, after: row! });
+      return { result: { logged: true }, receipt: `Logged water · ${Math.round(i.ml)} ml`, auditId };
+    },
+  },
+  {
+    name: "log_training",
+    description:
+      "Log a training session the user did. Include strength sets when given (one entry per set). Any sport: running, cycling, swimming, lifting, climbing, etc.",
+    input_schema: {
+      type: "object",
+      required: ["sport"],
+      properties: {
+        sport: str("e.g. running, strength, cycling, swimming"),
+        title: str("Short name, e.g. 'Intervals 5 x 1 km' or 'Lower body'"),
+        date: DATE,
+        duration_min: num("Duration in minutes", { minimum: 0, maximum: 1440 }),
+        distance_km: num("Distance in km", { minimum: 0, maximum: 1000 }),
+        rpe: num("Effort 1-10", { minimum: 1, maximum: 10 }),
+        avg_hr: num("Average heart rate", { minimum: 20, maximum: 250 }),
+        notes: str("Anything else worth remembering"),
+        sets: {
+          type: "array",
+          maxItems: 100,
+          items: {
+            type: "object",
+            required: ["exercise"],
+            properties: {
+              exercise: str("e.g. squat"),
+              reps: num("Reps", { minimum: 0, maximum: 1000 }),
+              weight_kg: num("Weight in kg", { minimum: 0, maximum: 1000 }),
+            },
+            additionalProperties: false,
+          },
+        },
+      },
+      additionalProperties: false,
+    },
+    run: async (ctx, i) => {
+      const date = i.date ?? ctx.today;
+      const row = await ctx.db.transaction(async (tx) => {
+        const [s] = await tx
+          .insert(trainingSessions)
+          .values({
+            userId: ctx.userId,
+            date,
+            sport: i.sport,
+            title: i.title,
+            durationS: i.duration_min != null ? Math.round(i.duration_min * 60) : null,
+            distanceM: i.distance_km != null ? i.distance_km * 1000 : null,
+            rpe: i.rpe,
+            avgHr: i.avg_hr != null ? Math.round(i.avg_hr) : null,
+            notes: i.notes,
+            source: "chat",
+          })
+          .returning();
+        if (i.sets?.length) {
+          await tx.insert(strengthSets).values(
+            i.sets.map((x: { exercise: string; reps?: number; weight_kg?: number }, idx: number) => ({
+              userId: ctx.userId,
+              sessionId: s!.id,
+              exercise: x.exercise.toLowerCase(),
+              setIndex: idx,
+              reps: x.reps != null ? Math.round(x.reps) : null,
+              weightKg: x.weight_kg,
+            })),
+          );
+        }
+        return s!;
+      });
+      const auditId = await recordWrite(ctx.db, { userId: ctx.userId, tool: "log_training", table: "training_sessions", action: "create", before: null, after: row });
+      return {
+        result: { logged: true, id: row.id, date },
+        receipt: parts(`Logged ${i.title ?? i.sport}`, fmt(i.distance_km, "km"), fmt(i.duration_min, "min"), i.sets?.length && `${i.sets.length} sets`, i.rpe && `RPE ${i.rpe}`),
+        auditId,
+      };
+    },
+  },
+  {
+    name: "log_health",
+    description: "Log body and recovery data for a day: weight, sleep, resting heart rate, HRV, body fat. Only the given fields change.",
+    input_schema: {
+      type: "object",
+      properties: {
+        date: DATE,
+        weight_kg: num("Body weight in kg", { minimum: 20, maximum: 400 }),
+        body_fat_pct: num("Body fat %", { minimum: 1, maximum: 70 }),
+        sleep_hours: num("Hours slept", { minimum: 0, maximum: 24 }),
+        resting_hr: num("Resting heart rate", { minimum: 20, maximum: 200 }),
+        hrv_ms: num("HRV in ms", { minimum: 1, maximum: 300 }),
+      },
+      additionalProperties: false,
+    },
+    run: async (ctx, i) => {
+      const date = i.date ?? ctx.today;
+      const values = {
+        ...(i.weight_kg != null && { weightKg: i.weight_kg }),
+        ...(i.body_fat_pct != null && { bodyFatPct: i.body_fat_pct }),
+        ...(i.sleep_hours != null && { sleepS: Math.round(i.sleep_hours * 3600) }),
+        ...(i.resting_hr != null && { restingHr: Math.round(i.resting_hr) }),
+        ...(i.hrv_ms != null && { hrvMs: i.hrv_ms }),
+      };
+      if (!Object.keys(values).length) return { result: { error: "Give at least one value." } };
+      const [before] = await ctx.db.select().from(healthDays).where(and(eq(healthDays.userId, ctx.userId), eq(healthDays.date, date)));
+      const [after] = await ctx.db
+        .insert(healthDays)
+        .values({ userId: ctx.userId, date, ...values })
+        .onConflictDoUpdate({ target: [healthDays.userId, healthDays.date], set: values })
+        .returning();
+      const auditId = await recordWrite(ctx.db, { userId: ctx.userId, tool: "log_health", table: "health_days", action: before ? "update" : "create", before: before ?? null, after: after! });
+      return {
+        result: { logged: true, date },
+        receipt: parts("Logged", fmt(i.weight_kg, "kg"), i.sleep_hours != null && `${i.sleep_hours} h sleep`, i.resting_hr != null && `resting HR ${i.resting_hr}`, i.hrv_ms != null && `HRV ${i.hrv_ms} ms`, fmt(i.body_fat_pct, "% fat")),
+        auditId,
+      };
+    },
+  },
+  {
+    name: "log_test",
+    description: "Record a benchmark test or personal best that shows progress toward a goal (5 km time, 5RM squat, FTP, plank time...).",
+    input_schema: {
+      type: "object",
+      required: ["name", "value", "unit"],
+      properties: {
+        name: str("Test name, consistent over time, e.g. '5 km time trial' or 'squat 5RM'"),
+        value: num("Result as a number (times in seconds)"),
+        unit: str("e.g. s, kg, W, reps"),
+        date: DATE,
+        goal_id: str("The goal this test belongs to, if any"),
+        notes: str("Conditions or notes"),
+      },
+      additionalProperties: false,
+    },
+    run: async (ctx, i) => {
+      const [row] = await ctx.db
+        .insert(tests)
+        .values({ userId: ctx.userId, goalId: i.goal_id, date: i.date ?? ctx.today, name: i.name, value: i.value, unit: i.unit, notes: i.notes })
+        .returning();
+      const auditId = await recordWrite(ctx.db, { userId: ctx.userId, tool: "log_test", table: "tests", action: "create", before: null, after: row! });
+      return { result: { logged: true, id: row!.id }, receipt: `Logged test · ${i.name}: ${i.value} ${i.unit}`, auditId };
+    },
+  },
+  {
+    name: "set_goal",
+    description:
+      "Save a new goal after agreeing it with the user: what they want to reach, by when, which metrics to track and which benchmark tests show progress.",
+    input_schema: {
+      type: "object",
+      required: ["title"],
+      properties: {
+        title: str("e.g. 'Run 10 km under 50 minutes'"),
+        sport: str("Main sport"),
+        deadline: DATE,
+        target: { type: "object", description: "e.g. {metric: '10k_time', value: 3000, unit: 's', direction: 'down'}" },
+        metrics: { type: "array", items: { type: "string" }, description: "Metrics to track, e.g. ['weekly km', 'easy pace']" },
+        tests: { type: "array", items: { type: "string" }, description: "Benchmark tests, e.g. ['5 km time trial every 4 weeks']" },
+      },
+      additionalProperties: false,
+    },
+    run: async (ctx, i) => {
+      const [row] = await ctx.db
+        .insert(goals)
+        .values({ userId: ctx.userId, title: i.title, sport: i.sport, deadline: i.deadline, target: i.target, metrics: i.metrics ?? [], tests: i.tests ?? [] })
+        .returning();
+      const auditId = await recordWrite(ctx.db, { userId: ctx.userId, tool: "set_goal", table: "goals", action: "create", before: null, after: row! });
+      return { result: { saved: true, id: row!.id }, receipt: parts(`Goal saved · ${i.title}`, i.deadline && `by ${i.deadline}`), auditId };
+    },
+  },
+  {
+    name: "update_goal_status",
+    description: "Mark a goal as achieved or dropped (or active again).",
+    input_schema: {
+      type: "object",
+      required: ["goal_id", "status"],
+      properties: { goal_id: str("Goal id from the context"), status: { type: "string", enum: ["active", "achieved", "dropped"] } },
+      additionalProperties: false,
+    },
+    run: async (ctx, i) => {
+      const [before] = await ctx.db.select().from(goals).where(and(eq(goals.id, i.goal_id), eq(goals.userId, ctx.userId)));
+      if (!before) return { result: { error: "No such goal." } };
+      const [after] = await ctx.db.update(goals).set({ status: i.status }).where(eq(goals.id, before.id)).returning();
+      const auditId = await recordWrite(ctx.db, { userId: ctx.userId, tool: "update_goal_status", table: "goals", action: "update", before, after: after! });
+      return { result: { saved: true }, receipt: `Goal ${i.status} · ${before.title}`, auditId };
+    },
+  },
+  {
+    name: "update_profile",
+    description: "Save facts about the user: birth year, sex, height, sports, equipment, days they can train. Only given fields change.",
+    input_schema: {
+      type: "object",
+      properties: {
+        birth_year: num("e.g. 1990", { minimum: 1900, maximum: 2030 }),
+        sex: str("As the user describes it"),
+        height_cm: num("Height in cm", { minimum: 50, maximum: 260 }),
+        sports: { type: "array", items: { type: "string" } },
+        equipment: { type: "array", items: { type: "string" } },
+        available_days: { type: "array", items: { type: "integer", minimum: 1, maximum: 7 }, description: "ISO weekdays 1=Mon..7=Sun" },
+        notes: str("Other background"),
+      },
+      additionalProperties: false,
+    },
+    run: async (ctx, i) => {
+      const values = {
+        ...(i.birth_year != null && { birthYear: Math.round(i.birth_year) }),
+        ...(i.sex != null && { sex: i.sex }),
+        ...(i.height_cm != null && { heightCm: i.height_cm }),
+        ...(i.sports && { sports: i.sports }),
+        ...(i.equipment && { equipment: i.equipment }),
+        ...(i.available_days && { availableDays: i.available_days }),
+        ...(i.notes != null && { notes: i.notes }),
+      };
+      if (!Object.keys(values).length) return { result: { error: "Give at least one field." } };
+      const [before] = await ctx.db.select().from(profiles).where(eq(profiles.userId, ctx.userId));
+      const [after] = await ctx.db
+        .insert(profiles)
+        .values({ userId: ctx.userId, ...values })
+        .onConflictDoUpdate({ target: profiles.userId, set: values })
+        .returning();
+      const auditId = await recordWrite(ctx.db, { userId: ctx.userId, tool: "update_profile", table: "profiles", action: before ? "update" : "create", before: before ?? null, after: after! });
+      return { result: { saved: true }, receipt: "Profile updated", auditId };
+    },
+  },
+  {
+    name: "set_nutrition_targets",
+    description: "Set daily nutrition targets from the user's goal, from today on.",
+    input_schema: {
+      type: "object",
+      properties: {
+        kcal: num("Calories per day", { minimum: 500, maximum: 10000 }),
+        protein_g: num("Protein g per day", { minimum: 0, maximum: 1000 }),
+        carbs_g: num("Carbs g per day", { minimum: 0, maximum: 2000 }),
+        fat_g: num("Fat g per day", { minimum: 0, maximum: 1000 }),
+        water_ml: num("Water ml per day", { minimum: 0, maximum: 10000 }),
+      },
+      additionalProperties: false,
+    },
+    run: async (ctx, i) => {
+      const values = { kcal: i.kcal != null ? Math.round(i.kcal) : null, proteinG: i.protein_g != null ? Math.round(i.protein_g) : null, carbsG: i.carbs_g != null ? Math.round(i.carbs_g) : null, fatG: i.fat_g != null ? Math.round(i.fat_g) : null, waterMl: i.water_ml != null ? Math.round(i.water_ml) : null };
+      const [before] = await ctx.db.select().from(nutritionTargets).where(and(eq(nutritionTargets.userId, ctx.userId), eq(nutritionTargets.validFrom, ctx.today)));
+      const [after] = await ctx.db
+        .insert(nutritionTargets)
+        .values({ userId: ctx.userId, validFrom: ctx.today, ...values })
+        .onConflictDoUpdate({ target: [nutritionTargets.userId, nutritionTargets.validFrom], set: values })
+        .returning();
+      const auditId = await recordWrite(ctx.db, { userId: ctx.userId, tool: "set_nutrition_targets", table: "nutrition_targets", action: before ? "update" : "create", before: before ?? null, after: after! });
+      return { result: { saved: true }, receipt: parts("Targets set", fmt(i.kcal, "kcal"), i.protein_g != null && `${Math.round(i.protein_g)} g protein`), auditId };
+    },
+  },
+  {
+    name: "remember",
+    description:
+      "Save a lasting fact the logs can't hold, so you know it in every future chat: an injury, a preference, schedule limits, equipment at home. Not for things already logged.",
+    input_schema: {
+      type: "object",
+      required: ["content"],
+      properties: {
+        content: str("The fact, short and specific, e.g. 'Left knee hurts on deep squats'", { maxLength: 500 }),
+        category: { type: "string", enum: ["health", "preference", "schedule", "equipment", "other"] },
+      },
+      additionalProperties: false,
+    },
+    run: async (ctx, i) => {
+      const [row] = await ctx.db.insert(memories).values({ userId: ctx.userId, content: i.content, category: i.category ?? "other" }).returning();
+      const auditId = await recordWrite(ctx.db, { userId: ctx.userId, tool: "remember", table: "memories", action: "create", before: null, after: row! });
+      return { result: { saved: true, id: row!.id }, receipt: `Remembered · ${i.content}`, auditId };
+    },
+  },
+  {
+    name: "forget",
+    description: "Stop using a saved fact (it is outdated or wrong).",
+    input_schema: { type: "object", required: ["memory_id"], properties: { memory_id: str("Memory id from the context") }, additionalProperties: false },
+    run: async (ctx, i) => {
+      const [before] = await ctx.db.select().from(memories).where(and(eq(memories.id, i.memory_id), eq(memories.userId, ctx.userId)));
+      if (!before) return { result: { error: "No such memory." } };
+      const [after] = await ctx.db.update(memories).set({ active: false }).where(eq(memories.id, before.id)).returning();
+      const auditId = await recordWrite(ctx.db, { userId: ctx.userId, tool: "forget", table: "memories", action: "update", before, after: after! });
+      return { result: { saved: true }, receipt: `Forgot · ${before.content}`, auditId };
+    },
+  },
+  {
+    name: "set_reminder",
+    description:
+      "Create or change when the coach checks in. kind followup_am / followup_pm are the morning plan and evening check-in (one each; setting one replaces it). kind custom is any other reminder.",
+    input_schema: {
+      type: "object",
+      required: ["kind", "label"],
+      properties: {
+        kind: { type: "string", enum: ["followup_am", "followup_pm", "custom"] },
+        label: str("What it's for, e.g. 'Evening check-in' or 'Stretch after runs'"),
+        time_of_day: str("Local time HH:MM; omit for event-based reminders", { pattern: "^([01]\\d|2[0-3]):[0-5]\\d$" }),
+        days: { type: "array", items: { type: "integer", minimum: 1, maximum: 7 }, description: "ISO weekdays; omit for every day" },
+        trigger: { type: "string", enum: ["after_activity"], description: "For reminders tied to an event instead of a time" },
+      },
+      additionalProperties: false,
+    },
+    run: async (ctx, i) => {
+      if (!i.time_of_day && !i.trigger) return { result: { error: "Give a time_of_day or a trigger." } };
+      const values = { label: i.label, timeOfDay: i.time_of_day ?? null, days: i.days ?? [], trigger: i.trigger ?? null, enabled: true };
+      if (i.kind !== "custom") {
+        const [before] = await ctx.db.select().from(reminders).where(and(eq(reminders.userId, ctx.userId), eq(reminders.kind, i.kind)));
+        if (before) {
+          const [after] = await ctx.db.update(reminders).set(values).where(eq(reminders.id, before.id)).returning();
+          const auditId = await recordWrite(ctx.db, { userId: ctx.userId, tool: "set_reminder", table: "reminders", action: "update", before, after: after! });
+          return { result: { saved: true, id: before.id }, receipt: parts(`${i.label} moved`, i.time_of_day && `to ${i.time_of_day}`), auditId };
+        }
+      }
+      const [row] = await ctx.db.insert(reminders).values({ userId: ctx.userId, kind: i.kind, ...values }).returning();
+      const auditId = await recordWrite(ctx.db, { userId: ctx.userId, tool: "set_reminder", table: "reminders", action: "create", before: null, after: row! });
+      return { result: { saved: true, id: row!.id }, receipt: parts(`Reminder set · ${i.label}`, i.time_of_day ?? (i.trigger === "after_activity" && "after each activity")), auditId };
+    },
+  },
+  {
+    name: "delete_reminder",
+    description: "Remove a reminder.",
+    input_schema: { type: "object", required: ["reminder_id"], properties: { reminder_id: str("Reminder id from the context") }, additionalProperties: false },
+    run: async (ctx, i) => {
+      const [before] = await ctx.db.select().from(reminders).where(and(eq(reminders.id, i.reminder_id), eq(reminders.userId, ctx.userId)));
+      if (!before) return { result: { error: "No such reminder." } };
+      await ctx.db.delete(reminders).where(eq(reminders.id, before.id));
+      const auditId = await recordWrite(ctx.db, { userId: ctx.userId, tool: "delete_reminder", table: "reminders", action: "delete", before, after: null });
+      return { result: { deleted: true }, receipt: `Reminder removed · ${before.label}`, auditId };
+    },
+  },
+  {
+    name: "search_history",
+    description: "Search older chat messages by words, for things said earlier that aren't in the logs or the recent chat.",
+    input_schema: {
+      type: "object",
+      required: ["query"],
+      properties: { query: str("Words to look for"), limit: { type: "integer", minimum: 1, maximum: 20 } },
+      additionalProperties: false,
+    },
+    run: async (ctx, i) => {
+      const rows = await ctx.db
+        .select({ at: messages.createdAt, role: messages.role, content: messages.content, receipt: messages.receipt })
+        .from(messages)
+        .where(and(eq(messages.userId, ctx.userId), sql`${messages.search} @@ websearch_to_tsquery('simple', ${i.query})`))
+        .orderBy(desc(messages.createdAt))
+        .limit(i.limit ?? 10);
+      return { result: rows.map((r) => ({ at: r.at, role: r.role, text: r.receipt ?? r.content.slice(0, 500) })) };
+    },
+  },
+];
+
+const ajv = new Ajv({ allErrors: false, strict: false, validateFormats: false });
+const validators = new Map<string, ValidateFunction>(TOOLS.map((t) => [t.name, ajv.compile(t.input_schema)]));
+
+/** Validate and run one tool call. Errors go back to the AI as text, never thrown. */
+export async function runTool(ctx: ToolContext, name: string, input: unknown): Promise<ToolOutcome & { isError?: boolean }> {
+  const tool = TOOLS.find((t) => t.name === name);
+  if (!tool) return { result: { error: `Unknown tool ${name}` }, isError: true };
+  const validate = validators.get(name)!;
+  if (!validate(input)) return { result: { error: `Invalid input: ${ajv.errorsText(validate.errors)}` }, isError: true };
+  try {
+    const out = await tool.run(ctx, input);
+    const err = (out.result as { error?: string })?.error;
+    return err ? { ...out, isError: true } : out;
+  } catch (e) {
+    return { result: { error: `Tool failed: ${(e as Error).message}` }, isError: true };
+  }
+}

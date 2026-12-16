@@ -7,6 +7,7 @@ export class ApiError extends Error {
   constructor(
     public status: number,
     public code: string,
+    public data?: Record<string, unknown>,
   ) {
     super(code);
   }
@@ -20,7 +21,7 @@ export async function api<T>(path: string, body?: unknown, method = body === und
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new ApiError(res.status, data.error ?? data.message ?? "request_failed");
+  if (!res.ok) throw new ApiError(res.status, data.error ?? data.message ?? "request_failed", data);
   return data as T;
 }
 
@@ -35,6 +36,13 @@ const messages: Record<string, string> = {
   base_url_required: "Enter the server address.",
   unknown_model: "That model isn't available. Pick one from the list.",
   model_required: "Pick a model.",
+  ai_bad_key: "The AI rejected the key. Update it in settings.",
+  ai_rate_limited: "The AI is busy or out of credits. Try again in a minute.",
+  ai_unreachable: "Couldn't reach the AI. Check the connection or that your local model is running.",
+  ai_error: "The AI had a problem answering. Try again.",
+  no_ai: "Connect an AI in settings first.",
+  busy: "Still answering your last message.",
+  cannot_undo: "That was already undone.",
 };
 
 export function errorText(e: unknown): string {

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { api, errorText, type User } from "./api.ts";
+import { Chat } from "./Chat.tsx";
 import { ConnectAI, type AiStatus } from "./ConnectAI.tsx";
 
 type Boot = { kind: "loading" } | { kind: "welcome"; needsSetup: boolean } | { kind: "home"; user: User } | { kind: "offline" };
@@ -165,6 +166,7 @@ function Pair({ token, onDone }: { token: string; onDone: (u: User) => void }) {
 function Home({ user, onSignOut }: { user: User; onSignOut: () => void }) {
   const [ai, setAi] = useState<AiStatus | null>(null);
   const [changing, setChanging] = useState(false);
+  const [settings, setSettings] = useState(false);
   useEffect(() => {
     api<AiStatus>("/api/ai/status").then(setAi);
   }, []);
@@ -181,12 +183,15 @@ function Home({ user, onSignOut }: { user: User; onSignOut: () => void }) {
       />
     );
 
+  if (!settings) return <Chat onSettings={() => setSettings(true)} />;
+
   const p = ai.provider!;
   return (
-    <Page title={`Hi, ${user.displayName}`}>
+    <Page title="Settings">
+      <button className="secondary" onClick={() => setSettings(false)}>Back to the chat</button>
       <div className="card">
-        <h2>Coach</h2>
-        <p>The coach chat arrives next. Your phone and AI are connected.</p>
+        <h2>{user.displayName}</h2>
+        <p>Reminders, goals and targets are changed by asking the coach in the chat.</p>
       </div>
       <div className="card">
         <h2>AI</h2>

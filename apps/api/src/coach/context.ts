@@ -1,0 +1,133 @@
+import { and, asc, desc, eq, gte } from "drizzle-orm";
+import {
+  dailySummaries,
+  goals,
+  healthDays,
+  memories,
+  messages,
+  profiles,
+  reminders,
+  trainingSessions,
+  users,
+  type Db,
+} from "@open-coach/db";
+import { TOOLS, type ToolContext } from "./tools.js";
+import { addDays, localDate, localNowText } from "./time.js";
+
+/**
+ * The stable part of the system prompt. It never changes between messages, so providers
+ * that cache prompts (Claude) only pay for it once.
+ */
+export const COACH_RULES = `You are the user's personal training coach in a private app they run on their own server. You talk with them in one ongoing chat, like texting a coach.
+
+How you work:
+- Any sport. Coach toward the user's own goals and the metrics and tests saved with them.
+- Keep track of everything with your tools. When the user tells you something worth keeping (food, a session, weight, sleep, a goal, a preference, a schedule change), save it with the right tool in the same turn. Don't ask permission for obvious logging; the user sees a receipt with an Undo button for every save.
+- Estimate calories and macros from food descriptions when not given, and say they are estimates. Never make up logged data or past results: look them up with get_day, get_history or search_history.
+- If something important is missing to log it well (portion size, distance, sets), ask one short question rather than guess wildly.
+- New user with no goal: learn their sport, goal, deadline, schedule and background over a few short messages, then save the goal, profile and sensible nutrition targets, and propose a simple first week.
+- Settings and reminders are changed by asking you: use set_reminder and the other tools.
+- Use remember only for lasting facts the logs can't hold. Use forget when a saved fact is outdated.
+
+How you write:
+- Short, warm and specific, like a text message. Usually 1 to 4 sentences. Lists only when the user asks for a plan or several items.
+- Metric units. Use the user's own words and numbers.
+- Don't repeat what the receipts already say ("Logged lunch, 720 kcal"); add the useful part (what's left today, a tip, the next step).
+- You are not a doctor. For pain, illness or anything worrying, suggest easing off and seeing a professional.`;
+
+const MAX_RECENT = 30;
+const MAX_RECENT_CHARS = 24_000;
+
+export interface Turn {
+  role: "user" | "assistant";
+  text: string;
+}
+
+export interface CoachContext {
+  tool: ToolContext;
+  /** Stable rules (cacheable) and today's facts. */
+  system: { rules: string; facts: string };
+  /** Earlier conversation as plain text turns; past tool use appears as receipt lines. */
+  history: Turn[];
+  tools: typeof TOOLS;
+}
+
+const line = (label: string, value: unknown) => (value == null || value === "" || (Array.isArray(value) && !value.length) ? null : `${label}: ${Array.isArray(value) ? value.join(", ") : value}`);
+
+export async function buildContext(db: Db, userId: string): Promise<CoachContext> {
+  const [user] = await db.select().from(users).where(eq(users.id, userId));
+  const tz = user!.timezone;
+  const today = localDate(tz);
+  const weekAgo = addDays(today, -7);
+  const tool: ToolContext = { db, userId, tz, today };
+
+  const [profile, activeGoals, mems, rems, summaries, week, health, recent] = await Promise.all([
+    db.select().from(profiles).where(eq(profiles.userId, userId)).then((r) => r[0]),
+    db.select().from(goals).where(and(eq(goals.userId, userId), eq(goals.status, "active"))),
+    db.select().from(memories).where(and(eq(memories.userId, userId), eq(memories.active, true))).orderBy(asc(memories.createdAt)),
+    db.select().from(reminders).where(eq(reminders.userId, userId)),
+    db.select().from(dailySummaries).where(and(eq(dailySummaries.userId, userId), gte(dailySummaries.date, weekAgo))).orderBy(asc(dailySummaries.date)),
+    db.select().from(trainingSessions).where(and(eq(trainingSessions.userId, userId), gte(trainingSessions.date, weekAgo))).orderBy(asc(trainingSessions.date)),
+    db.select().from(healthDays).where(and(eq(healthDays.userId, userId), gte(healthDays.date, addDays(today, -1)))).orderBy(desc(healthDays.date)),
+    db.select().from(messages).where(eq(messages.userId, userId)).orderBy(desc(messages.id)).limit(MAX_RECENT * 3),
+  ]);
+
+  const { result: todayData } = await TOOLS.find((t) => t.name === "get_day")!.run(tool, { date: today });
+  const day = todayData as Awaited<ReturnType<typeof dayShape>>;
+
+  const facts = [
+    `Now: ${localNowText(tz)} (${tz}). Today is ${today}.`,
+    `User: ${user!.displayName}.`,
+    profile &&
+      ["Profile:", line("born", profile.birthYear), line("sex", profile.sex), line("height cm", profile.heightCm), line("sports", profile.sports), line("equipment", profile.equipment), line("can train on ISO weekdays", profile.availableDays), line("notes", profile.notes)]
+        .filter(Boolean)
+        .join("\n  "),
+    activeGoals.length
+      ? "Active goals:\n" + activeGoals.map((g) => `  - [${g.id}] ${g.title}${g.deadline ? ` (by ${g.deadline})` : ""}; tracks: ${JSON.stringify(g.metrics)}; tests: ${JSON.stringify(g.tests)}`).join("\n")
+      : "Active goals: none yet. Start with goal setup.",
+    mems.length ? "Things to remember:\n" + mems.map((m) => `  - [${m.id}] (${m.category}) ${m.content}`).join("\n") : null,
+    rems.length
+      ? "Reminders:\n" + rems.map((r) => `  - [${r.id}] ${r.kind}: ${r.label}${r.timeOfDay ? ` at ${r.timeOfDay}` : ""}${r.trigger ? ` (${r.trigger})` : ""}${r.enabled ? "" : " (off)"}`).join("\n")
+      : "Reminders: none set (no morning or evening follow-ups yet).",
+    `Today so far: ${day.meals.length} meals, ${day.totals.kcal} kcal, ${Math.round(day.totals.protein_g)} g protein, ${day.totals.water_ml} ml water` +
+      (day.targets ? ` (targets: ${day.targets.kcal ?? "?"} kcal, ${day.targets.protein_g ?? "?"} g protein, ${day.targets.water_ml ?? "?"} ml water)` : " (no nutrition targets set)") +
+      `; ${day.training.length} training sessions.`,
+    health[0] ? `Latest health (${health[0].date}): ${[line("weight kg", health[0].weightKg), line("sleep h", health[0].sleepS ? (health[0].sleepS / 3600).toFixed(1) : null), line("resting HR", health[0].restingHr), line("HRV ms", health[0].hrvMs)].filter(Boolean).join(", ") || "none"}` : null,
+    week.length
+      ? "Training last 7 days:\n" + week.map((s) => `  - ${s.date} ${s.sport}${s.title ? `: ${s.title}` : ""}${s.durationS ? `, ${Math.round(s.durationS / 60)} min` : ""}${s.distanceM ? `, ${(s.distanceM / 1000).toFixed(1)} km` : ""}${s.rpe ? `, RPE ${s.rpe}` : ""}`).join("\n")
+      : "Training last 7 days: none logged.",
+    summaries.length ? "Daily summaries:\n" + summaries.map((s) => `  - ${s.date}: ${s.summary}`).join("\n") : null,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+
+  // Recent chat, oldest first: today's messages, or at least the last 30.
+  const chrono = recent.reverse();
+  const todays = chrono.filter((m) => localDate(tz, m.createdAt) === today);
+  const pick = todays.length >= MAX_RECENT ? todays : chrono.slice(-Math.max(MAX_RECENT, todays.length));
+  const history: Turn[] = [];
+  let chars = 0;
+  for (const m of pick.reverse()) {
+    const text = m.role === "tool" ? (m.receipt ? `[${m.receipt}]` : "") : m.content;
+    if (!text || m.role === "event") continue;
+    chars += text.length;
+    if (chars > MAX_RECENT_CHARS) break;
+    const role = m.role === "user" ? "user" : "assistant";
+    const prev = history[0];
+    if (prev && prev.role === role) prev.text = `${text}\n${prev.text}`;
+    else history.unshift({ role, text });
+  }
+  while (history[0]?.role === "assistant") history.shift(); // providers want a user message first
+
+  return { tool, system: { rules: COACH_RULES, facts }, history, tools: TOOLS };
+}
+
+// Only for typing the get_day result above.
+async function dayShape() {
+  return {} as {
+    meals: unknown[];
+    totals: { kcal: number; protein_g: number; water_ml: number };
+    targets: { kcal: number | null; protein_g: number | null; water_ml: number | null } | null;
+    training: unknown[];
+  };
+}
