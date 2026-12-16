@@ -29,6 +29,8 @@ Dashboards above the chat show your progress.
   - **Food lookup:** calories and macros come from [Livsmedelsverket's](https://www.livsmedelsverket.se/en/about-us/open-data/food-composition-data/)
     food database (about 2,600 foods), downloaded to your server so lookups stay private.
   - **Quick log:** water and your usual meals in one tap, even without signal.
+- **Calendar sync.** Planned sessions, events and season phases in your phone's calendar through a
+  private subscription link, updated as the plan changes.
 - **Dashboards.** Training (week, load, goals and tests), Strength (estimated 1RM, volume), Diet
   (today against targets, 14-day trends) and Health (sleep, HRV against your normal range, weight).
 - **Your choice of AI.** Claude, Gemini (free tier), ChatGPT, or a local model with Ollama.

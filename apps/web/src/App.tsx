@@ -235,6 +235,7 @@ function Home({ user, onSignOut }: { user: User; onSignOut: () => void }) {
       </div>
       <Garmin />
       <Notifications />
+      <Calendar />
       <div className="card">
         <h2>AI</h2>
         <p>
@@ -258,6 +259,62 @@ function Home({ user, onSignOut }: { user: User; onSignOut: () => void }) {
         </button>
       </div>
     </Page>
+  );
+}
+
+/** A private calendar feed of planned sessions, events and season phases. */
+function Calendar() {
+  const [path, setPath] = useState<string | null | undefined>(undefined);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    api<{ path: string | null }>("/api/calendar").then((r) => setPath(r.path), (e) => setMsg(errorText(e)));
+  }, []);
+  const act = async (action: "enable" | "reset" | "disable") => {
+    setBusy(true);
+    setMsg(null);
+    try {
+      setPath((await api<{ path: string | null }>("/api/calendar", { action })).path);
+      if (action === "reset") setMsg("New link made. The old one no longer works: subscribe again with this one.");
+    } catch (e) {
+      setMsg(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const https = path ? `${location.origin}${path}` : "";
+  const webcal = https.replace(/^https?:/, "webcal:");
+  return (
+    <div className="card">
+      <h2>Calendar</h2>
+      {path === undefined && !msg && <p>Checking…</p>}
+      {path === null && (
+        <>
+          <p>See planned sessions, events and season phases in your phone's calendar. It updates as the coach changes the plan.</p>
+          <button disabled={busy} onClick={() => void act("enable")}>Turn on calendar</button>
+        </>
+      )}
+      {path && (
+        <>
+          <p>Tap to subscribe in your calendar app. The link is private: anyone who has it can see your training plan.</p>
+          <a className="button" href={webcal}>Add to calendar</a>
+          <div className="row">
+            <button
+              className="secondary"
+              onClick={() => navigator.clipboard.writeText(https).then(() => setMsg("Link copied."), () => setMsg(https))}
+            >
+              Copy link
+            </button>
+            <button className="secondary" disabled={busy} onClick={() => confirm("Make a new link? The old one stops working.") && void act("reset")}>New link</button>
+            <button className="secondary" disabled={busy} onClick={() => void act("disable")}>Turn off</button>
+          </div>
+          <p className="small">
+            The calendar app fetches the link itself, so it must reach your server: with Tailscale, phone calendars work while Tailscale is on, but Google Calendar on the web can't. On Android, use an app such as ICSx⁵.
+          </p>
+        </>
+      )}
+      {msg && <p className="small">{msg}</p>}
+    </div>
   );
 }
 

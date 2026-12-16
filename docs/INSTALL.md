@@ -9,6 +9,7 @@ one phone. Each install is fully separate: one server, one person, one phone.
 - [4. Connect an AI](#4-connect-an-ai)
 - [5. Connect Garmin (optional)](#5-connect-garmin-optional)
 - [6. Turn on notifications](#6-turn-on-notifications)
+- [7. Add the calendar (optional)](#7-add-the-calendar-optional)
 - [Updating](#updating)
 - [Logs and troubleshooting](#logs-and-troubleshooting)
 
@@ -134,6 +135,16 @@ the last 2 weeks of recovery and a month of workouts.
 
 Gear → Notifications → Turn on, then allow notifications, then Send a test. On iPhone this only works
 in the app installed on the home screen (iOS 16.4+).
+
+## 7. Add the calendar (optional)
+
+Gear → Calendar → Turn on calendar → **Add to calendar**. Your phone's calendar subscribes to a private
+link and shows planned sessions, events and the start of each season phase; it refreshes about every
+hour. Anyone with the link can see your plan, so **New link** retires the old one.
+
+The calendar app fetches the link itself, so it has to reach your server: with Tailscale, the phone's
+own calendar works while Tailscale is on, but Google Calendar on the web can't reach it. On Android,
+subscribe with an app such as [ICSx⁵](https://icsx5.bitfire.at/).
 
 ## Updating
 
