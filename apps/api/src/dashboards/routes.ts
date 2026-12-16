@@ -76,7 +76,7 @@ export async function dashboardRoutes(app: FastifyInstance, deps: { db: Db }) {
       today: t,
       goals: activeGoals.map((g) => ({ id: g.id, title: g.title, deadline: g.deadline })),
       week: { sessions: thisWeek.length, minutes: Math.round(thisWeek.reduce((a, s) => a + (s.durationS ?? 0), 0) / 60), plannedLeft: planned.filter((p) => p.date >= t && p.date <= addDays(monday, 6) && p.status === "planned" && p.sport !== "rest").length, days },
-      upcoming: planned.filter((p) => p.date >= t).map((p) => ({ id: p.id, date: p.date, sport: p.sport, title: p.title, purpose: p.purpose, status: p.status, details: (p.details as { description?: string })?.description ?? null })),
+      upcoming: planned.filter((p) => p.date >= t).map((p) => ({ id: p.id, date: p.date, sport: p.sport, title: p.title, purpose: p.purpose, status: p.status, details: (p.details as { description?: string })?.description ?? null, reason: (p.details as { change_reason?: string })?.change_reason ?? null })),
       weeks,
       sports,
       recent: sessions.slice(0, 12).map((s) => ({

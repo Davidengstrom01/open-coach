@@ -48,6 +48,9 @@ encrypted on the server; the phone only ever sees its last 4 characters. Change 
   Docker's bridge address `172.17.0.1:11434`, so the app can reach it and the LAN can't. With ufw on,
   allow Docker through once: `sudo ufw allow from 172.16.0.0/12 to 172.17.0.1 port 11434 proto tcp`.
   To chat with it in a terminal: `OLLAMA_HOST=172.17.0.1:11434 ollama run qwen3:8b`.
+  The service raises Ollama's context to 12k tokens (the coach's prompt is 4-8k; Ollama's default cuts
+  it in half) and the app turns off the model's slow "thinking" mode. Expect replies in 10-40 seconds
+  on a small GPU.
 - **Other local model**: any OpenAI-compatible server address.
 
 ### Check-ins and notifications

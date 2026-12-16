@@ -168,6 +168,10 @@ ExecStart=$OLLAMA_BIN serve
 # Only reachable from Docker containers on this machine (docker0), not the LAN.
 Environment=OLLAMA_HOST=$OLLAMA_BIND
 Environment=OLLAMA_KEEP_ALIVE=30m
+# The coach prompt (rules, your data, tools) is 4-8k tokens; Ollama's default context cuts it in half.
+Environment=OLLAMA_CONTEXT_LENGTH=12288
+Environment=OLLAMA_FLASH_ATTENTION=1
+Environment=OLLAMA_KV_CACHE_TYPE=q8_0
 Restart=on-failure
 RestartSec=5
 

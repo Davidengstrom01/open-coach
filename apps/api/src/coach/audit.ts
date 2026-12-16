@@ -7,6 +7,7 @@ import {
   meals,
   memories,
   nutritionTargets,
+  plannedSessions,
   profiles,
   reminders,
   tests,
@@ -30,6 +31,7 @@ const TABLES = {
   nutrition_targets: { table: nutritionTargets, key: ["id"] },
   health_days: { table: healthDays, key: ["userId", "date"] },
   profiles: { table: profiles, key: ["userId"] },
+  planned_sessions: { table: plannedSessions, key: ["id"] },
 } as const;
 
 export type AuditTable = keyof typeof TABLES;
@@ -60,6 +62,26 @@ export async function recordWrite(
       before: toJson(e.before),
       after: toJson(e.after),
       messageId: e.messageId,
+    })
+    .returning({ id: auditLog.id });
+  return row!.id;
+}
+
+/** Record a change of many rows of one table as one undoable write (e.g. planning a whole week). */
+export async function recordBatch(
+  db: DbOrTx,
+  e: { userId: string; tool: string; table: AuditTable; created: Row[]; deleted: Row[]; updated?: { before: Row; after: Row }[] },
+) {
+  const [row] = await db
+    .insert(auditLog)
+    .values({
+      userId: e.userId,
+      tool: e.tool,
+      tableName: e.table,
+      rowId: JSON.stringify({ created: e.created.length, deleted: e.deleted.length, updated: e.updated?.length ?? 0 }),
+      action: "batch",
+      before: toJson({ deleted: e.deleted, updated: (e.updated ?? []).map((u) => u.before) }),
+      after: toJson({ created: e.created }),
     })
     .returning({ id: auditLog.id });
   return row!.id;
@@ -96,6 +118,12 @@ export async function undoWrite(db: Db, userId: string, auditId: string): Promis
       await tx.update(table).set(revive(name, before)).where(where(name, before));
     } else if (a.action === "delete" && before) {
       await tx.insert(table).values(revive(name, before));
+    } else if (a.action === "batch") {
+      const b = (before ?? {}) as { deleted?: Row[]; updated?: Row[] };
+      const c = (after ?? {}) as { created?: Row[] };
+      for (const r of c.created ?? []) await tx.delete(table).where(where(name, r));
+      for (const r of b.updated ?? []) await tx.update(table).set(revive(name, r)).where(where(name, r));
+      for (const r of b.deleted ?? []) await tx.insert(table).values(revive(name, r));
     }
     await tx.update(auditLog).set({ undoneAt: new Date() }).where(eq(auditLog.id, a.id));
     return true;

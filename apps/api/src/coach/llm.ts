@@ -111,7 +111,7 @@ async function runOpenAI(cfg: LlmConfig, ctx: CoachContext, userText: string, ex
   let inputTokens = 0;
   let outputTokens = 0;
   for (let step = 0; step < MAX_STEPS; step++) {
-    const res = await client.chat.completions.create({ model: cfg.model, messages, ...(tools.length && { tools }) });
+    const res = await createCompletion(client, cfg, { model: cfg.model, messages, ...(tools.length && { tools }) });
     inputTokens += res.usage?.prompt_tokens ?? 0;
     outputTokens += res.usage?.completion_tokens ?? 0;
     const msg = res.choices[0]?.message;
@@ -133,6 +133,27 @@ async function runOpenAI(cfg: LlmConfig, ctx: CoachContext, userText: string, ex
     if (step === MAX_STEPS - 1) texts.push("(I stopped there; ask me to continue if something is missing.)");
   }
   return { text: texts.join("\n\n"), inputTokens, outputTokens };
+}
+
+/** Servers that rejected reasoning_effort (not every OpenAI-compatible server knows it). */
+const noReasoningParam = new Set<string>();
+
+/**
+ * Local models (Ollama) think at length before answering, which makes a reply take minutes on a
+ * small GPU. Ask for no thinking; if the server doesn't know the setting, retry once without it.
+ */
+async function createCompletion(client: OpenAI, cfg: LlmConfig, body: OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming) {
+  const key = cfg.baseUrl ?? "";
+  if (cfg.kind !== "openai_compatible" || noReasoningParam.has(key)) return client.chat.completions.create(body);
+  try {
+    return await client.chat.completions.create({ ...body, reasoning_effort: "none" as OpenAI.ReasoningEffort });
+  } catch (err) {
+    if (err instanceof OpenAI.BadRequestError) {
+      noReasoningParam.add(key);
+      return client.chat.completions.create(body);
+    }
+    throw err;
+  }
 }
 
 /** Local reasoning models (Qwen3, DeepSeek-R1) can put their thinking in <think> tags: keep it out of the chat. */

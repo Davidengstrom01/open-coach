@@ -17,7 +17,7 @@ import {
   waterLogs,
   type Db,
 } from "@open-coach/db";
-import { recordWrite } from "./audit.js";
+import { recordBatch, recordWrite } from "./audit.js";
 import { addDays } from "./time.js";
 
 export interface ToolContext {
@@ -86,6 +86,14 @@ async function dayData(ctx: ToolContext, date: string) {
     })),
     health: h[0] ?? null,
   };
+}
+
+/** The active plan's id, making a plan if there is none yet. */
+async function activePlanId(ctx: ToolContext): Promise<string> {
+  const [p] = await ctx.db.select({ id: plans.id }).from(plans).where(and(eq(plans.userId, ctx.userId), eq(plans.active, true))).orderBy(desc(plans.createdAt)).limit(1);
+  if (p) return p.id;
+  const [created] = await ctx.db.insert(plans).values({ userId: ctx.userId, name: "Training plan", startsOn: ctx.today }).returning({ id: plans.id });
+  return created!.id;
 }
 
 export const TOOLS: ToolDef[] = [
@@ -164,6 +172,146 @@ export const TOOLS: ToolDef[] = [
     },
   },
   {
+    name: "update_planned_session",
+    description:
+      "Change one planned session: move it to another date, swap its content (e.g. to a swap option or an easier session after poor recovery), or set its status (done, skipped). Only the given fields change.",
+    input_schema: {
+      type: "object",
+      required: ["session_id"],
+      properties: {
+        session_id: str("Planned session id from the context or get_plan"),
+        date: DATE,
+        sport: str("e.g. swimming, running, strength, swimrun, conditioning, rest"),
+        title: str("Short name"),
+        purpose: str("What the session is for, e.g. 'threshold swim' or 'test: 400 m TT'"),
+        description: str("The full session: sets, reps, distances, paces, rest"),
+        status: { type: "string", enum: ["planned", "done", "skipped"] },
+        reason: str("Why, in a few words (shown to the user), e.g. 'poor recovery'"),
+      },
+      additionalProperties: false,
+    },
+    run: async (ctx, i) => {
+      const [before] = await ctx.db.select().from(plannedSessions).where(and(eq(plannedSessions.id, i.session_id), eq(plannedSessions.userId, ctx.userId)));
+      if (!before) return { result: { error: "No such planned session." } };
+      const values = {
+        ...(i.date && { date: i.date }),
+        ...(i.sport && { sport: i.sport }),
+        ...(i.title && { title: i.title }),
+        ...(i.purpose && { purpose: i.purpose }),
+        ...(i.description && { details: { ...(before.details as object), description: i.description, ...(i.reason && { change_reason: i.reason }) } }),
+        ...(i.status && { status: i.status }),
+      };
+      if (!Object.keys(values).length) return { result: { error: "Nothing to change." } };
+      const [after] = await ctx.db.update(plannedSessions).set(values).where(eq(plannedSessions.id, before.id)).returning();
+      const auditId = await recordWrite(ctx.db, { userId: ctx.userId, tool: "update_planned_session", table: "planned_sessions", action: "update", before, after: after! });
+      const what =
+        i.status === "skipped" ? `Skipped · ${before.title}` :
+        i.status === "done" ? `Done · ${after!.title}` :
+        i.date && i.date !== before.date ? `Moved · ${after!.title} → ${i.date}` :
+        `Plan changed · ${after!.title}`;
+      return { result: { saved: true, session: { id: after!.id, date: after!.date, title: after!.title, status: after!.status } }, receipt: parts(what, i.reason), auditId };
+    },
+  },
+  {
+    name: "add_planned_session",
+    description: "Add one session to the plan, e.g. an extra optional session or a retest.",
+    input_schema: {
+      type: "object",
+      required: ["date", "sport", "title", "description"],
+      properties: {
+        date: DATE,
+        sport: str("e.g. swimming, running, strength, swimrun, conditioning, rest"),
+        title: str("Short name"),
+        purpose: str("What it is for"),
+        description: str("The full session"),
+        options: { type: "array", items: { type: "string" }, maxItems: 4, description: "Alternative versions with the same purpose (option B, C...)" },
+      },
+      additionalProperties: false,
+    },
+    run: async (ctx, i) => {
+      const planId = await activePlanId(ctx);
+      const [row] = await ctx.db
+        .insert(plannedSessions)
+        .values({ userId: ctx.userId, planId, date: i.date, sport: i.sport, title: i.title, purpose: i.purpose, details: { description: i.description }, options: i.options ?? [] })
+        .returning();
+      const auditId = await recordWrite(ctx.db, { userId: ctx.userId, tool: "add_planned_session", table: "planned_sessions", action: "create", before: null, after: row! });
+      return { result: { saved: true, id: row!.id }, receipt: `Added to plan · ${i.title} · ${i.date}`, auditId };
+    },
+  },
+  {
+    name: "plan_week",
+    description:
+      "Write the planned sessions for one week (Monday to Sunday) in one go, e.g. next week's plan. With replace, sessions still marked planned that week are removed first; done or skipped ones stay. " +
+      "Follow the weekly template and the user's rules (variety, progression, deload, retests).",
+    input_schema: {
+      type: "object",
+      required: ["week_start", "sessions"],
+      properties: {
+        week_start: { ...DATE, description: "The Monday of the week, YYYY-MM-DD" },
+        replace: { type: "boolean", description: "Remove that week's not-yet-done planned sessions first (default true)" },
+        sessions: {
+          type: "array",
+          minItems: 1,
+          maxItems: 14,
+          items: {
+            type: "object",
+            required: ["date", "sport", "title", "description"],
+            properties: {
+              date: DATE,
+              sport: str("e.g. swimming, running, strength, swimrun, conditioning, rest"),
+              title: str("Short name"),
+              purpose: str("What it is for"),
+              description: str("The full session"),
+              options: { type: "array", items: { type: "string" }, maxItems: 4 },
+            },
+            additionalProperties: false,
+          },
+        },
+      },
+      additionalProperties: false,
+    },
+    run: async (ctx, i) => {
+      const monday = new Date(`${i.week_start}T12:00:00Z`).getUTCDay() === 1;
+      if (!monday) return { result: { error: "week_start must be a Monday." } };
+      const end = addDays(i.week_start, 6);
+      const outside = i.sessions.filter((x: { date: string }) => x.date < i.week_start || x.date > end);
+      if (outside.length) return { result: { error: `Sessions must fall between ${i.week_start} and ${end}.` } };
+      const planId = await activePlanId(ctx);
+      const { created, deleted } = await ctx.db.transaction(async (tx) => {
+        const deleted =
+          i.replace === false
+            ? []
+            : await tx
+                .delete(plannedSessions)
+                .where(and(eq(plannedSessions.userId, ctx.userId), gte(plannedSessions.date, i.week_start), lte(plannedSessions.date, end), eq(plannedSessions.status, "planned")))
+                .returning();
+        const created = await tx
+          .insert(plannedSessions)
+          .values(
+            i.sessions.map((x: { date: string; sport: string; title: string; purpose?: string; description: string; options?: string[] }) => ({
+              userId: ctx.userId,
+              planId,
+              date: x.date,
+              sport: x.sport,
+              title: x.title,
+              purpose: x.purpose,
+              details: { description: x.description },
+              options: x.options ?? [],
+            })),
+          )
+          .returning();
+        return { created, deleted };
+      });
+      const auditId = await recordBatch(ctx.db, { userId: ctx.userId, tool: "plan_week", table: "planned_sessions", created, deleted });
+      const training = created.filter((x) => x.sport !== "rest").length;
+      return {
+        result: { saved: true, created: created.map((x) => ({ id: x.id, date: x.date, title: x.title })), replaced: deleted.length },
+        receipt: `Planned week of ${i.week_start} · ${training} ${training === 1 ? "session" : "sessions"}${deleted.length ? ` (replaced ${deleted.length})` : ""}`,
+        auditId,
+      };
+    },
+  },
+  {
     name: "log_meal",
     description:
       "Log food or drink the user had. Estimate calories and macros yourself from the description when the user doesn't give them, and say they are estimates.",
@@ -222,6 +370,7 @@ export const TOOLS: ToolDef[] = [
         rpe: num("Effort 1-10", { minimum: 1, maximum: 10 }),
         avg_hr: num("Average heart rate", { minimum: 20, maximum: 250 }),
         notes: str("Anything else worth remembering"),
+        planned_session_id: str("The planned session this was, if any: it gets marked done"),
         sets: {
           type: "array",
           maxItems: 100,
@@ -246,6 +395,7 @@ export const TOOLS: ToolDef[] = [
           .insert(trainingSessions)
           .values({
             userId: ctx.userId,
+            plannedSessionId: i.planned_session_id,
             date,
             sport: i.sport,
             title: i.title,
@@ -271,6 +421,12 @@ export const TOOLS: ToolDef[] = [
         }
         return s!;
       });
+      if (i.planned_session_id) {
+        await ctx.db
+          .update(plannedSessions)
+          .set({ status: "done" })
+          .where(and(eq(plannedSessions.id, i.planned_session_id), eq(plannedSessions.userId, ctx.userId)));
+      }
       const auditId = await recordWrite(ctx.db, { userId: ctx.userId, tool: "log_training", table: "training_sessions", action: "create", before: null, after: row });
       return {
         result: { logged: true, id: row.id, date },

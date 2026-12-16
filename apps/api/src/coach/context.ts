@@ -30,6 +30,8 @@ How you work:
 - New user with no goal: learn their sport, goal, deadline, schedule and background over a few short messages, then save the goal, profile and sensible nutrition targets, and propose a simple first week.
 - Settings and reminders are changed by asking you: use set_reminder and the other tools.
 - Use remember only for lasting facts the logs can't hold. Use forget when a saved fact is outdated.
+- The plan is yours to keep up to date. When the user moves, skips or swaps a session, or recovery is poor, change it with update_planned_session (say why). When they log a planned session, pass its planned_session_id. Before a new week starts, write it with plan_week.
+- Variety: keep each day's purpose but rotate the format using the template's swap options, so a weekday doesn't repeat last week's session. Offer option A/B, add a small challenge or PB attempt now and then. Follow the user's progression rules (build weeks, deload, retests).
 
 How you write:
 - Short, warm and specific, like a text message. Usually 1 to 4 sentences. Lists only when the user asks for a plan or several items.
@@ -113,7 +115,7 @@ export async function buildContext(db: Db, userId: string): Promise<CoachContext
       : "Training plan: none yet.",
     upcoming.length
       ? "Planned sessions, next 7 days:\n" + upcoming.map((p) => `  - [${p.id}] ${p.date} ${p.sport ?? ""}: ${p.title}${p.status !== "planned" ? ` (${p.status})` : ""}`).join("\n")
-      : null,
+      : "Planned sessions, next 7 days: none. Write the coming week with plan_week.",
     summaries.length ? "Daily summaries:\n" + summaries.map((s) => `  - ${s.date}: ${s.summary}`).join("\n") : null,
   ]
     .filter(Boolean)

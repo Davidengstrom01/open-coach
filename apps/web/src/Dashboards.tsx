@@ -73,7 +73,7 @@ interface TrainingData {
   today: string;
   goals: { id: string; title: string; deadline: string | null }[];
   week: { sessions: number; minutes: number; plannedLeft: number; days: { date: string; done: { sport: string; title: string | null }[]; planned: { sport: string | null; title: string; status: string }[] }[] };
-  upcoming: { id: string; date: string; sport: string | null; title: string; purpose: string | null; status: string; details: string | null }[];
+  upcoming: { id: string; date: string; sport: string | null; title: string; purpose: string | null; status: string; details: string | null; reason: string | null }[];
   weeks: { start: string; bySport: Record<string, number>; total: number }[];
   sports: string[];
   recent: { id: string; date: string; sport: string; title: string | null; minutes: number | null; km: number | null; avgHr: number | null; rpe: number | null; load: number | null }[];
@@ -125,6 +125,7 @@ function Training() {
                           {shortDate(p.date)}
                           {p.date === d!.today ? " · today" : ""}
                           {p.status !== "planned" ? ` · ${p.status}` : ""}
+                          {p.reason ? ` · changed: ${p.reason}` : ""}
                         </span>
                       </span>
                     </button>
