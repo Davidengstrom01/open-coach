@@ -1,3 +1,4 @@
+# APP_DOMAIN: a domain name for automatic HTTPS, or ":80" for plain HTTP behind Tailscale serve.
 {$APP_DOMAIN:localhost} {
 	encode zstd gzip
 	handle /api/* {

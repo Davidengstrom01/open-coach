@@ -25,8 +25,19 @@ There are no emails or passwords.
 - The phone stays signed in while you use it; after 14 days without use it needs a new code.
 - Having access to the server is what proves it's yours. Keep your phone's screen lock on.
 
-Set `APP_URL` in `.env` to the address your phone uses (for example your Tailscale HTTPS name) so the
-QR codes point there.
+### Reaching it from your phone (Tailscale)
+
+The app is only reachable inside your tailnet; nothing is exposed to the internet.
+
+1. In `.env`: `APP_DOMAIN=:80`, `BIND_ADDRESS=127.0.0.1`, `HTTP_PORT=8090` (Caddy serves plain HTTP on
+   this machine only).
+2. Turn on HTTPS certificates in the Tailscale admin console (DNS → HTTPS Certificates), then run
+   `tailscale serve --bg --https=8443 http://127.0.0.1:8090`.
+3. Set `APP_URL=https://<machine>.<tailnet>.ts.net:8443` and restart (`docker compose up -d`).
+4. Install the Tailscale app on your phone and sign in to the same tailnet.
+
+Prefer a public domain instead? Set `APP_DOMAIN=coach.example.com` and `BIND_ADDRESS=0.0.0.0`, point
+DNS at the server, open ports 80/443, and Caddy gets the certificate.
 
 Want your own? Clone the repo and run it on your own server: each install is fully separate.
 
