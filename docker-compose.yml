@@ -20,6 +20,8 @@ services:
     build: { context: ., target: api }
     restart: unless-stopped
     env_file: .env
+    # Lets the app reach Ollama running on this machine (outside Docker).
+    extra_hosts: ["host.docker.internal:host-gateway"]
     depends_on:
       db: { condition: service_healthy }
 
@@ -27,6 +29,7 @@ services:
     build: { context: ., target: worker }
     restart: unless-stopped
     env_file: .env
+    extra_hosts: ["host.docker.internal:host-gateway"]
     depends_on:
       db: { condition: service_healthy }
 
@@ -43,16 +46,7 @@ services:
       - caddy-data:/data
     depends_on: [api]
 
-  # Optional local AI: COMPOSE_PROFILES=ollama (scripts/install.sh --with-ollama).
-  # Only reachable by the api inside this Docker network; never published.
-  ollama:
-    image: ollama/ollama:latest
-    profiles: ["ollama"]
-    restart: unless-stopped
-    volumes:
-      - ollama-data:/root/.ollama
 
 volumes:
   db-data:
   caddy-data:
-  ollama-data:

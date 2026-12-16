@@ -42,9 +42,12 @@ encrypted on the server; the phone only ever sees its last 4 characters. Change 
 
 - **Claude** (recommended): defaults to the small, low-cost Claude Haiku 5.5; bigger models are in the list.
 - **ChatGPT**: an OpenAI API key.
-- **Ollama on this server**: install with `./scripts/install.sh --with-ollama` (optionally
-  `--ollama-model <name>`, default `qwen2.5:7b`, about a 5 GB download and ~8 GB RAM). Free and private;
-  slower and less capable than the hosted models.
+- **Ollama on this server**: `./scripts/install.sh --with-ollama` (optionally `--ollama-model <name>`,
+  default `qwen3:8b`, about 5 GB). Ollama runs on the machine itself, not in Docker, so it can use an
+  NVIDIA GPU. It runs as your user service (`systemctl --user status ollama`) and listens only on
+  Docker's bridge address `172.17.0.1:11434`, so the app can reach it and the LAN can't. With ufw on,
+  allow Docker through once: `sudo ufw allow from 172.16.0.0/12 to 172.17.0.1 port 11434 proto tcp`.
+  To chat with it in a terminal: `OLLAMA_HOST=172.17.0.1:11434 ollama run qwen3:8b`.
 - **Other local model**: any OpenAI-compatible server address.
 
 ### Reaching it from your phone (Tailscale)

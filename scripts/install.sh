@@ -5,10 +5,10 @@
 #   ./scripts/install.sh --yes           # no questions, defaults only
 #   ./scripts/install.sh --domain coach.example.com   # public HTTPS on your own domain
 #   ./scripts/install.sh --no-tailscale  # local only (http://127.0.0.1:<port>), for testing
-#   ./scripts/install.sh --with-ollama   # also run a local AI model on this server (no API key)
+#   ./scripts/install.sh --with-ollama   # also run a local AI model on this server, outside Docker (no API key)
 #
 # Other options: --http-port N  --https-port N (Tailscale port, default 8443)
-#                --ollama-model NAME (default qwen2.5:7b, about 5 GB download, needs ~8 GB RAM)
+#                --ollama-model NAME (default qwen3:8b, about 5 GB download; uses an NVIDIA GPU if present)
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -138,23 +138,49 @@ else
   info "local only: http://127.0.0.1:$HTTP_PORT (phones can't reach this; use Tailscale or --domain)"
 fi
 
-# Optional local AI with Ollama. Once on, it stays on when the installer runs again.
-if [ "$OLLAMA" = 1 ] || [ "$(get_env COMPOSE_PROFILES)" = ollama ]; then
+# Optional local AI with Ollama, running on this machine (not in Docker) so it can use the GPU.
+# It listens only on Docker's bridge address, so the app can reach it but the LAN can't.
+OLLAMA_BIND=172.17.0.1:11434
+if [ "$OLLAMA" = 1 ] || [ -n "$(get_env OLLAMA_URL)" ]; then
   OLLAMA=1
-  set_env COMPOSE_PROFILES ollama
-  set_env OLLAMA_URL http://ollama:11434/v1
+  OLLAMA_BIN=$(mise which ollama 2>/dev/null || command -v ollama || true)
+  [ -n "$OLLAMA_BIN" ] || die "Ollama isn't installed. Install it (mise use -g ollama, or https://ollama.com/download), then run this again."
+  set_env OLLAMA_URL http://host.docker.internal:11434/v1
   OLLAMA_MODEL=${OLLAMA_MODEL_ARG:-$(get_env OLLAMA_MODEL)}
-  OLLAMA_MODEL=${OLLAMA_MODEL:-qwen2.5:7b}
+  OLLAMA_MODEL=${OLLAMA_MODEL:-qwen3:8b}
   set_env OLLAMA_MODEL "$OLLAMA_MODEL"
-  info "local AI: Ollama with $OLLAMA_MODEL (runs on this server, no API key)"
+  if systemctl is-active --quiet ollama 2>/dev/null; then
+    info "a system-wide Ollama service is running. Make it listen on $OLLAMA_BIND:"
+    info "  sudo systemctl edit ollama   ->  [Service] Environment=OLLAMA_HOST=$OLLAMA_BIND"
+  else
+    unit="$HOME/.config/systemd/user/ollama.service"
+    mkdir -p "$(dirname "$unit")"
+    cat >"$unit" <<UNIT
+[Unit]
+Description=Ollama (local AI for open-coach)
+After=network-online.target
+
+[Service]
+ExecStart=$OLLAMA_BIN serve
+# Only reachable from Docker containers on this machine (docker0), not the LAN.
+Environment=OLLAMA_HOST=$OLLAMA_BIND
+Environment=OLLAMA_KEEP_ALIVE=30m
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
+UNIT
+    systemctl --user daemon-reload
+    systemctl --user enable --now ollama.service >/dev/null 2>&1 || die "couldn't start the Ollama service (systemctl --user status ollama)."
+    loginctl enable-linger "$USER" >/dev/null 2>&1 || info "run 'sudo loginctl enable-linger $USER' so Ollama keeps running after you log out"
+    info "Ollama runs as your user service (systemctl --user status ollama), on $OLLAMA_BIND"
+  fi
 fi
 
 # ---------- 3. Start ----------
 bold "3/5 Building and starting (first time takes a few minutes)"
 # Download images first, with progress, so a long download doesn't look like a hang.
-if [ "$OLLAMA" = 1 ] && ! docker image inspect ollama/ollama:latest >/dev/null 2>&1; then
-  info "downloading the Ollama image (about 2-4 GB, shown below)..."
-fi
 docker compose pull --ignore-buildable || die "couldn't download images; check the internet connection and run this again."
 info "building the app..."
 BUILD_LOG=$(mktemp)
@@ -189,12 +215,19 @@ if [ "$MODE" = tailscale ]; then
 fi
 
 if [ "$OLLAMA" = 1 ]; then
-  info "downloading the $OLLAMA_MODEL model (several GB the first time, progress below)..."
-  tty=""; [ -t 0 ] && [ -t 1 ] || tty="-T"
-  if docker compose exec $tty ollama ollama pull "$OLLAMA_MODEL"; then
+  for _ in $(seq 1 15); do curl -fsS "http://$OLLAMA_BIND/api/version" >/dev/null 2>&1 && break; sleep 1; done
+  info "downloading the $OLLAMA_MODEL model if needed (several GB the first time)..."
+  if OLLAMA_HOST=$OLLAMA_BIND "$OLLAMA_BIN" pull "$OLLAMA_MODEL"; then
     info "model ready"
   else
-    info "couldn't download $OLLAMA_MODEL now. Try later: docker compose exec ollama ollama pull $OLLAMA_MODEL"
+    info "couldn't download $OLLAMA_MODEL now. Try later: OLLAMA_HOST=$OLLAMA_BIND ollama pull $OLLAMA_MODEL"
+  fi
+  # The firewall must let Docker containers reach Ollama.
+  if docker compose exec -T api node -e "fetch('http://host.docker.internal:11434/api/version').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))" 2>/dev/null; then
+    info "the app can reach Ollama"
+  else
+    info "the app can't reach Ollama yet; the firewall is probably blocking Docker. Run once:"
+    info "  sudo ufw allow from 172.16.0.0/12 to $OLLAMA_BIND port 11434 proto tcp"
   fi
 fi
 

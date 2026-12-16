@@ -116,7 +116,8 @@ async function runOpenAI(cfg: LlmConfig, ctx: CoachContext, userText: string, ex
     outputTokens += res.usage?.completion_tokens ?? 0;
     const msg = res.choices[0]?.message;
     if (!msg) break;
-    if (msg.content?.trim()) texts.push(msg.content.trim());
+    const visible = stripThinking(msg.content ?? "");
+    if (visible) texts.push(visible);
     const calls = (msg.tool_calls ?? []).filter((c) => c.type === "function");
     messages.push({ role: "assistant", content: msg.content ?? "", ...(calls.length && { tool_calls: calls }) });
     if (!calls.length) break;
@@ -132,6 +133,11 @@ async function runOpenAI(cfg: LlmConfig, ctx: CoachContext, userText: string, ex
     if (step === MAX_STEPS - 1) texts.push("(I stopped there; ask me to continue if something is missing.)");
   }
   return { text: texts.join("\n\n"), inputTokens, outputTokens };
+}
+
+/** Local reasoning models (Qwen3, DeepSeek-R1) can put their thinking in <think> tags: keep it out of the chat. */
+export function stripThinking(text: string): string {
+  return text.replace(/<think>[\s\S]*?(<\/think>|$)/g, "").trim();
 }
 
 function toLlmError(err: unknown): Error {

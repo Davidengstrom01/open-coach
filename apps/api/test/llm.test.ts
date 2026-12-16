@@ -2,7 +2,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { CoachContext } from "../src/coach/context.js";
-import { runTurn } from "../src/coach/llm.js";
+import { runTurn, stripThinking } from "../src/coach/llm.js";
 import { TOOLS } from "../src/coach/tools.js";
 
 /** A local stand-in for the provider APIs: replies from a script and records what it was sent. */
@@ -91,5 +91,13 @@ describe("OpenAI-compatible adapter (ChatGPT, Ollama)", () => {
     const toolMsg = seen[1].body.messages.at(-1);
     expect(toolMsg).toMatchObject({ role: "tool", tool_call_id: "call_1" });
     expect(JSON.parse(toolMsg.content).input).toEqual({ ml: 250 });
+  });
+});
+
+describe("local reasoning models", () => {
+  it("hides <think> blocks from the reply", () => {
+    expect(stripThinking("<think>The user wants water logged.</think>\n\nLogged 250 ml.")).toBe("Logged 250 ml.");
+    expect(stripThinking("<think>cut off mid-thought")).toBe("");
+    expect(stripThinking("Plain answer")).toBe("Plain answer");
   });
 });
