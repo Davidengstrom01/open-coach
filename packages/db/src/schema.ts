@@ -448,3 +448,22 @@ export const auditLog = pgTable(
   },
   (t) => [index("audit_log_user_created_idx").on(t.userId, t.createdAt)],
 );
+
+// ---------- One-time tokens (setup, invites, device pairing) ----------
+
+export const oneTimeTokenKind = pgEnum("one_time_token_kind", ["invite", "pair"]);
+
+export const oneTimeTokens = pgTable("one_time_tokens", {
+  id: id(),
+  kind: oneTimeTokenKind("kind").notNull(),
+  /** SHA-256 of the token; the token itself is shown once. */
+  tokenHash: text("token_hash").notNull().unique(),
+  /** For "pair": the user the new device signs in as. */
+  userId: uuid("user_id").references(() => users.id, { onDelete: "cascade" }),
+  createdBy: uuid("created_by").references(() => users.id, { onDelete: "cascade" }),
+  /** For "invite": the role the new user gets. */
+  role: userRole("role"),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  usedAt: timestamp("used_at", { withTimezone: true }),
+  createdAt: createdAt(),
+});

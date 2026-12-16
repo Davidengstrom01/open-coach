@@ -11,7 +11,8 @@
     "dev": "pnpm -r --filter \"./packages/*\" run build && pnpm -r --parallel --filter \"./apps/*\" run dev",
     "build": "pnpm -r --filter \"./packages/*\" run build && pnpm -r --filter \"./apps/*\" run build",
     "typecheck": "pnpm -r --filter \"./packages/*\" run build && pnpm -r --filter \"./apps/*\" run typecheck",
-    "secrets:scan": "gitleaks git --redact --no-banner ."
+    "secrets:scan": "gitleaks git --redact --no-banner .",
+    "test": "pnpm -r --filter \"./packages/*\" run build && pnpm -r --filter \"./apps/*\" --if-present run test"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
