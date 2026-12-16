@@ -42,10 +42,23 @@ ask() { # ask "question" default -> answer
 
 # ---------- 1. Requirements ----------
 bold "1/5 Checking requirements"
-. /etc/os-release 2>/dev/null || true
-OS_ID=${ID:-unknown}
+OS_ID=unknown
+case "$(uname -s)" in
+  Darwin) OS_ID=macos; PRETTY_NAME=macOS ;;
+  Linux)
+    if [ -r /etc/os-release ]; then . /etc/os-release; fi
+    OS_ID=${ID:-linux}
+    ;;
+esac
 hint() {
   case "$OS_ID" in
+    macos)
+      case "$1" in
+        docker|docker-compose) echo "install and open Docker Desktop for Mac (https://docs.docker.com/desktop/setup/install/mac-install/)" ;;
+        netstat) echo "add /usr/sbin to PATH (macOS includes netstat)" ;;
+        *) echo "brew install $1" ;;
+      esac
+      ;;
     ubuntu|debian|raspbian|pop|linuxmint) echo "sudo apt install $1" ;;
     fedora|rhel|centos|rocky|almalinux) echo "sudo dnf install $1" ;;
     arch|manjaro|endeavouros|omarchy) echo "sudo pacman -S $1" ;;
@@ -62,9 +75,19 @@ need git git
 need openssl openssl
 need curl curl
 need docker docker
+if [ "$OS_ID" = macos ]; then
+  need netstat netstat
+elif ! command -v ss >/dev/null 2>&1; then
+  need lsof lsof
+fi
 [ "$missing" = 0 ] || die "install the missing tools above, then run this again."
 docker compose version >/dev/null 2>&1 || die "Docker Compose v2 is missing -> $(hint docker-compose)"
-docker info >/dev/null 2>&1 || die "can't talk to Docker. Is it running, and is your user in the docker group? (sudo usermod -aG docker \$USER, then log in again)"
+if ! docker info >/dev/null 2>&1; then
+  if [ "$OS_ID" = macos ]; then
+    die "can't talk to Docker. Open Docker Desktop, wait until the engine is running, then run this again."
+  fi
+  die "can't talk to Docker. Is it running, and is your user in the docker group? (sudo usermod -aG docker \$USER, then log in again)"
+fi
 info "OK on ${PRETTY_NAME:-$OS_ID}"
 
 # ---------- helpers for .env ----------
@@ -75,9 +98,16 @@ set_env() { # set_env KEY VALUE (adds or replaces)
   awk -v k="$1" -v v="$2" 'BEGIN{d=0} index($0, k"=")==1 {print k"="v; d=1; next} {print} END{if(!d) print k"="v}' "$ENV" >"$tmp"
   cat "$tmp" >"$ENV"; rm -f "$tmp"
 }
-port_free() { # free if nothing listens on it and no Docker container publishes it (Docker may not show in ss)
-  ! ss -ltn 2>/dev/null | awk '{print $4}' | grep -Eq "[:.]$1\$" &&
-    ! docker ps --format '{{.Ports}}' 2>/dev/null | tr ',' '\n' | grep -Eq "[:.]$1->"
+port_free() { # check host listeners and published Docker ports (Docker may not show in host tools)
+  if [ "$OS_ID" = macos ]; then
+    # lsof can miss listeners belonging to other users, such as a local Postgres service.
+    netstat -an -p tcp 2>/dev/null | awk '$NF == "LISTEN" {print $4}' | grep -Eq "[:.]$1\$" && return 1
+  elif command -v ss >/dev/null 2>&1; then
+    ss -ltn 2>/dev/null | awk '{print $4}' | grep -Eq "[:.]$1\$" && return 1
+  else
+    lsof -nP -iTCP:"$1" -sTCP:LISTEN -t >/dev/null 2>&1 && return 1
+  fi
+  ! docker ps --format '{{.Ports}}' 2>/dev/null | tr ',' '\n' | grep -Eq "[:.]$1->"
 }
 free_port() { # free_port start
   local p=$1
@@ -103,20 +133,25 @@ fi
 [ -n "$(get_env GARMIN_BRIDGE_SECRET)" ] || set_env GARMIN_BRIDGE_SECRET "$(openssl rand -hex 32)"
 
 # Ports: keep what .env has if still ours, otherwise find free ones.
-running=$(docker compose ps -q 2>/dev/null | wc -l)
-pick() { # pick KEY default
+pick() { # pick KEY default service container-port
   local cur; cur=$(get_env "$1")
-  if [ -n "$cur" ] && { [ "$running" -gt 0 ] || port_free "$cur"; }; then echo "$cur"; else free_port "$2"; fi
+  if [ -n "$cur" ] && {
+    docker compose port "$3" "$4" 2>/dev/null | grep -Eq ":$cur\$" || port_free "$cur"
+  }; then echo "$cur"; else free_port "$2"; fi
 }
-HTTP_PORT=${HTTP_PORT:-$(pick HTTP_PORT 8090)}
+HTTP_PORT=${HTTP_PORT:-$(pick HTTP_PORT 8090 web 80)}
 set_env HTTP_PORT "$HTTP_PORT"
-set_env HTTPS_PORT "$(pick HTTPS_PORT 8453)"
-set_env DB_HOST_PORT "$(pick DB_HOST_PORT 5432)"
+set_env HTTPS_PORT "$(pick HTTPS_PORT 8453 web 443)"
+set_env DB_HOST_PORT "$(pick DB_HOST_PORT 5432 db 5432)"
 
 # How the phone reaches the server.
+TAILSCALE_BIN=$(command -v tailscale || true)
+if [ -z "$TAILSCALE_BIN" ] && [ "$OS_ID" = macos ] && [ -x /Applications/Tailscale.app/Contents/MacOS/Tailscale ]; then
+  TAILSCALE_BIN=/Applications/Tailscale.app/Contents/MacOS/Tailscale
+fi
 TS_NAME=""
-if [ -z "$DOMAIN" ] && [ "$USE_TS" != no ] && command -v tailscale >/dev/null 2>&1; then
-  TS_NAME=$(tailscale status --json 2>/dev/null | grep -m1 -o '"DNSName": *"[^"]*"' | sed 's/.*"\([^"]*\)"$/\1/; s/\.$//' || true)
+if [ -z "$DOMAIN" ] && [ "$USE_TS" != no ] && [ -n "$TAILSCALE_BIN" ]; then
+  TS_NAME=$("$TAILSCALE_BIN" status --json 2>/dev/null | grep -m1 -o '"DNSName": *"[^"]*"' | sed 's/.*"\([^"]*\)"$/\1/; s/\.$//' || true)
 fi
 
 if [ -n "$DOMAIN" ]; then
@@ -147,6 +182,7 @@ fi
 # It listens only on Docker's bridge address, so the app can reach it but the LAN can't.
 OLLAMA_BIND=172.17.0.1:11434
 if [ "$OLLAMA" = 1 ] || [ -n "$(get_env OLLAMA_URL)" ]; then
+  [ "$OS_ID" != macos ] || die "automatic Ollama setup requires Linux. Run the standard install without --with-ollama or OLLAMA_URL in .env, then configure Ollama for macOS separately."
   OLLAMA=1
   OLLAMA_BIN=$(mise which ollama 2>/dev/null || command -v ollama || true)
   [ -n "$OLLAMA_BIN" ] || die "Ollama isn't installed. Install it (mise use -g ollama, or https://ollama.com/download), then run this again."
@@ -214,11 +250,11 @@ fi
 info "app is up"
 
 if [ "$MODE" = tailscale ]; then
-  if tailscale serve --bg --https="$TS_PORT" "http://127.0.0.1:$HTTP_PORT" >/dev/null 2>&1; then
+  if "$TAILSCALE_BIN" serve --bg --https="$TS_PORT" "http://127.0.0.1:$HTTP_PORT" >/dev/null 2>&1; then
     info "tailscale serve: https://$TS_NAME:$TS_PORT -> 127.0.0.1:$HTTP_PORT"
   else
     info "couldn't run tailscale serve as $USER. Run this once, then you're set:"
-    info "  sudo tailscale serve --bg --https=$TS_PORT http://127.0.0.1:$HTTP_PORT"
+    info "  sudo \"$TAILSCALE_BIN\" serve --bg --https=$TS_PORT http://127.0.0.1:$HTTP_PORT"
     info "(Also check HTTPS certificates are on: Tailscale admin console -> DNS.)"
   fi
 fi

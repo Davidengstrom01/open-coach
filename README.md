@@ -50,7 +50,7 @@ Dashboards above the chat show your progress.
 
 ## Quick start
 
-On a Linux machine with Docker:
+On Linux with Docker, or macOS with Docker Desktop installed and running:
 
 ```sh
 git clone https://github.com/Davidengstrom01/open-coach.git && cd open-coach

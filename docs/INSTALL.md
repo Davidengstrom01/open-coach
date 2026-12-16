@@ -1,7 +1,8 @@
 # Installing open-coach
 
-open-coach runs on your own Linux server (home server, Raspberry Pi 5, NAS or VPS) and pairs with
-one phone. Each install is fully separate: one server, one person, one phone.
+open-coach runs on your own Linux server (home server, Raspberry Pi 5, NAS or VPS) or Mac with
+Docker Desktop, and pairs with one phone. Each install is fully separate: one server, one person,
+one phone.
 
 - [1. Install](#1-install)
 - [2. Reach it from your phone](#2-reach-it-from-your-phone)
@@ -15,8 +16,12 @@ one phone. Each install is fully separate: one server, one person, one phone.
 
 ## 1. Install
 
-You need Linux with git, curl, openssl and Docker with Docker Compose. The installer tells you how to
-install anything that's missing (apt, dnf or pacman).
+You need git, curl, openssl and Docker with Docker Compose.
+
+- **Linux:** the installer tells you how to install missing tools with apt, dnf or pacman.
+- **macOS:** install [Docker Desktop for Mac](https://docs.docker.com/desktop/setup/install/mac-install/),
+  open it and wait until the Docker engine is running. The installer uses macOS's built-in `netstat`
+  to find available ports. Automatic Ollama setup (`--with-ollama`) currently requires Linux.
 
 ```sh
 git clone https://github.com/Davidengstrom01/open-coach.git && cd open-coach
@@ -42,7 +47,7 @@ Run it again any time: it keeps your settings, secrets and data.
 | `--http-port <n>` / `--https-port <n>` | Choose the ports instead of picking free ones |
 | `--yes` | Don't ask questions; use the defaults |
 
-To check the installer itself, `./scripts/test-install.sh` installs a throwaway copy on free ports,
+On Linux, `./scripts/test-install.sh` checks the installer using a throwaway copy on free ports,
 runs 16 checks and removes it again. Your running app isn't touched.
 
 ## 2. Reach it from your phone
