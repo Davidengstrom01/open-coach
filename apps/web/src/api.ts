@@ -38,6 +38,7 @@ const messages: Record<string, string> = {
   model_required: "Pick a model.",
   ai_bad_key: "The AI rejected the key. Update it in settings.",
   ai_rate_limited: "The AI is busy (rate limit). Try again in a minute.",
+  ai_model_unavailable: "That AI model isn't available any more. Pick another one in settings (gear → AI → Change).",
   ai_no_credits: "Your AI account is out of credits. Add credit with the provider, or switch AI in settings (for Gemini: a key from a project without billing uses the free tier).",
   ai_unreachable: "Couldn't reach the AI. Check the connection or that your local model is running.",
   ai_error: "The AI had a problem answering. Try again.",

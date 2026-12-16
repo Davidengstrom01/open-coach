@@ -42,13 +42,40 @@ const CHECK_TIMEOUT_MS = 15_000;
 /** Gemini's list also has embedding, image, video and speech models; ids come as "models/…". */
 const GEMINI_NOT_CHAT = /(embedding|imagen|veo|tts|aqa|image|audio|live|learnlm|robotics|computer-use)/i;
 
-/** Prefer the newest stable Flash model: fast, and on Google's free tier. */
+/** Rough order before probing: newest stable Flash-family first, previews and Pro last. */
 export function geminiDefaultFirst(ids: string[]): string[] {
   const score = (id: string) => {
     const v = Number(/gemini-(\d+(?:\.\d+)?)/.exec(id)?.[1] ?? 0);
-    return (/flash/.test(id) && !/lite/.test(id) ? 1000 : 0) + (/preview|exp/.test(id) ? 0 : 100) + v;
+    return (/flash/.test(id) ? 1000 : 0) + (/preview|exp|latest/.test(id) ? 0 : 100) + v;
   };
   return [...ids].sort((a, b) => score(b) - score(a) || a.localeCompare(b));
+}
+
+const PROBE_TIMEOUT_MS = 12_000;
+const FAST_MS = 6_000;
+
+/**
+ * Google retires models for new users, overloads others and keeps some off the free tier, while
+ * still listing them all. So try the likely candidates with a tiny request and put the ones that
+ * answer quickly first, fastest first. Costs a handful of small requests per check.
+ */
+export async function probeGemini(client: OpenAI, ids: string[], max = 8): Promise<string[]> {
+  const candidates = ids.filter((id) => /flash/.test(id) && !/omni|transcribe|live/.test(id)).slice(0, max);
+  const timed = await Promise.all(
+    candidates.map(async (model) => {
+      const t = Date.now();
+      try {
+        await client.chat.completions.create({ model, messages: [{ role: "user", content: "Say OK" }], max_tokens: 5 }, { timeout: PROBE_TIMEOUT_MS, maxRetries: 0 });
+        return { model, ms: Date.now() - t };
+      } catch {
+        return { model, ms: Infinity };
+      }
+    }),
+  );
+  const fast = timed.filter((x) => x.ms <= FAST_MS).sort((a, b) => a.ms - b.ms).map((x) => x.model);
+  const slow = timed.filter((x) => x.ms > FAST_MS && Number.isFinite(x.ms)).sort((a, b) => a.ms - b.ms).map((x) => x.model);
+  const rest = ids.filter((id) => !fast.includes(id) && !slow.includes(id));
+  return [...fast, ...slow, ...rest];
 }
 
 /** OpenAI's list includes embedding, audio and image models the coach can't chat with. */
@@ -77,7 +104,7 @@ export async function listModels(cfg: ProviderConfig): Promise<string[]> {
     if (cfg.kind === "gemini") {
       const gem = [...new Set(ids.map((id) => id.replace(/^models\//, "")))].filter((id) => /^gemini/.test(id) && !GEMINI_NOT_CHAT.test(id));
       if (!gem.length) throw new ProviderCheckError("no_models");
-      return geminiDefaultFirst(gem);
+      return probeGemini(client, geminiDefaultFirst(gem));
     }
     const chat = (cfg.kind === "openai" ? ids.filter((id) => !NOT_CHAT.test(id)) : ids).sort();
     if (!chat.length) throw new ProviderCheckError("no_models");

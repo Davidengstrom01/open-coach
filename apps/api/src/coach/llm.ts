@@ -26,7 +26,7 @@ export interface TurnResult {
 export type RunTurn = (cfg: LlmConfig, ctx: CoachContext, userText: string, exec: ExecuteTool) => Promise<TurnResult>;
 
 export class LlmError extends Error {
-  constructor(public code: "ai_bad_key" | "ai_no_credits" | "ai_rate_limited" | "ai_unreachable" | "ai_error", detail?: string) {
+  constructor(public code: "ai_bad_key" | "ai_no_credits" | "ai_model_unavailable" | "ai_rate_limited" | "ai_unreachable" | "ai_error", detail?: string) {
     super(detail ?? code);
   }
 }
@@ -171,6 +171,7 @@ function toLlmError(err: unknown): Error {
   if ((err instanceof Anthropic.APIError || err instanceof OpenAI.APIError) && (status === 402 || /credit balance is too low|credits are depleted|insufficient_quota|billing/i.test(message))) {
     return new LlmError("ai_no_credits", message);
   }
+  if ((err instanceof Anthropic.NotFoundError || err instanceof OpenAI.NotFoundError) && /model/i.test(message)) return new LlmError("ai_model_unavailable", message);
   if (err instanceof Anthropic.RateLimitError || err instanceof OpenAI.RateLimitError) return new LlmError("ai_rate_limited");
   if (err instanceof Anthropic.APIConnectionError || err instanceof OpenAI.APIConnectionError) return new LlmError("ai_unreachable");
   if (err instanceof Anthropic.APIError || err instanceof OpenAI.APIError) return new LlmError("ai_error", (err as Error).message);

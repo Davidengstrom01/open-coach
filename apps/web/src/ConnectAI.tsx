@@ -137,7 +137,7 @@ export function ConnectAI({ first, onDone }: { first: boolean; onDone: (s: AiSta
 
       {models && (
         <form className="card" onSubmit={save}>
-          <p>Connected. Pick the model the coach uses; the first one is a good, low-cost start.</p>
+          <p>Connected. Pick the model the coach uses; the first one is a good, low-cost start{body().kind === "gemini" ? " (for Gemini, the models that answered fastest just now come first)" : ""}.</p>
           <label>
             Model
             <select value={model} onChange={(e) => setModel(e.target.value)}>

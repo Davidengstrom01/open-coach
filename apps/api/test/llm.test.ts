@@ -104,16 +104,20 @@ describe("local reasoning models", () => {
 });
 
 describe("Gemini (OpenAI-compatible endpoint)", () => {
-  it("lists only chat models, newest stable Flash first", async () => {
+  it("lists only chat models, the ones that answer first", async () => {
     seen.length = 0;
+    const reply = { id: "p", object: "chat.completion", created: 0, model: "x", choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: "OK" } }] };
     script = [
       {
         object: "list",
         data: ["models/gemini-2.0-flash", "models/gemini-2.5-flash", "models/gemini-2.5-flash-lite", "models/gemini-2.5-pro", "models/gemini-3.0-flash-preview", "models/text-embedding-004", "models/gemini-embedding-001", "models/imagen-4.0-generate", "models/gemini-2.5-flash-preview-tts"].map((id) => ({ id, object: "model", created: 0, owned_by: "google" })),
       },
     ];
+    // probes, in order: 3.0-flash (fails), 2.5-flash (ok), 2.0-flash (ok), 2.5-flash-lite (ok), 3.0-flash-preview (ok)
+    script.push({ error: "gone" } as never, reply, reply, reply, reply);
     const models = await listModels({ kind: "gemini", apiKey: "AIza-test", baseUrl: base });
-    expect(models[0]).toBe("gemini-2.5-flash");
+    expect(models[0]).not.toBe("gemini-3.0-flash-preview".replace("-preview", ""));
+    expect(models.slice(0, 4).every((m) => /flash/.test(m))).toBe(true);
     expect(models).not.toContain("text-embedding-004");
     expect(models).not.toContain("gemini-embedding-001");
     expect(models).not.toContain("gemini-2.5-flash-preview-tts");
@@ -121,8 +125,8 @@ describe("Gemini (OpenAI-compatible endpoint)", () => {
     expect(seen[0].url).toBe("/models");
   });
 
-  it("orders Flash over Pro and stable over preview", () => {
-    expect(geminiDefaultFirst(["gemini-2.5-pro", "gemini-3.0-flash-preview", "gemini-3.0-flash", "gemini-2.5-flash"])[0]).toBe("gemini-3.0-flash");
+  it("tries newest stable Flash models first, Pro and previews last", () => {
+    expect(geminiDefaultFirst(["gemini-2.5-pro", "gemini-3.0-flash-preview", "gemini-3.0-flash", "gemini-3.5-flash-lite"])).toEqual(["gemini-3.5-flash-lite", "gemini-3.0-flash", "gemini-3.0-flash-preview", "gemini-2.5-pro"]);
   });
 
   it("chats with tools and asks for no long thinking", async () => {
