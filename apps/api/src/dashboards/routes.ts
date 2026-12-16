@@ -14,7 +14,6 @@ import {
   type Db,
 } from "@open-coach/db";
 import { addDays, localDate } from "../coach/time.js";
-import { seasonOverview } from "../coach/season.js";
 
 /** Monday of the week that contains `date` (YYYY-MM-DD). */
 export function weekStart(date: string): string {
@@ -102,24 +101,9 @@ export async function dashboardRoutes(app: FastifyInstance, deps: { db: Db }) {
     };
 
     const thisWeek = sessions.filter((s) => s.date >= monday);
-    const o = await seasonOverview(db, u, t);
     const [review] = await db.select().from(messages).where(and(eq(messages.userId, u), eq(messages.kind, "weekly_review"))).orderBy(desc(messages.id)).limit(1);
-    const ev = (e: (typeof o.upcoming)[number] | (typeof o.recent)[number]) => ({ id: e.id, name: e.name, date: e.date, sport: e.sport, priority: e.priority, format: e.format, target: e.target, result: e.result, status: e.status });
     return {
       today: t,
-      season: o.season
-        ? {
-            name: o.season.name,
-            startsOn: o.season.startsOn,
-            endsOn: o.season.endsOn,
-            focus: o.season.focus,
-            isCurrent: o.season.isCurrent,
-            phase: o.phase && { name: o.phase.name, kind: o.phase.kind, focus: o.phase.focus, week: o.phase.week, weeks: o.phase.weeks, endsOn: o.phase.endsOn, weeklyHours: o.phase.weeklyHours },
-            phases: o.phases.map((p) => ({ name: p.name, kind: p.kind, startsOn: p.startsOn, endsOn: p.endsOn, focus: p.focus })),
-          }
-        : null,
-      events: o.upcoming.map((e) => ({ ...ev(e), daysTo: e.daysTo })),
-      pastEvents: o.recent.map(ev),
       review: review ? { at: review.createdAt, content: review.content } : null,
       goals: activeGoals.map((g) => ({ id: g.id, title: g.title, horizon: g.horizon, deadline: g.deadline, tests: (g.tests as string[]) ?? [], metrics: (g.metrics as string[]) ?? [], results: goalTests(g) })),
       loadWeeks,

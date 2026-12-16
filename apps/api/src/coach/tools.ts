@@ -590,7 +590,7 @@ export const TOOLS: ToolDef[] = [
     description:
       "Save a goal after agreeing it with the user, or change one (give goal_id; only given fields change). Any sport. " +
       "horizon: long_term for multi-season ambitions (e.g. 'Finish a full-distance triathlon by 2028'), season for this season's goals, short_term for the next weeks. " +
-      "Include the benchmark tests that show progress.",
+      "Make it measurable with target whenever there is a number to aim for, and include the benchmark tests that show progress.",
     input_schema: {
       type: "object",
       properties: {
@@ -600,13 +600,33 @@ export const TOOLS: ToolDef[] = [
         deadline: { ...DATE, description: "Target date, YYYY-MM-DD" },
         horizon: { type: "string", enum: ["long_term", "season", "short_term"] },
         season_id: str("The season this goal belongs to"),
-        target: { type: "object", description: "e.g. {metric: '10k_time', value: 3000, unit: 's', direction: 'down'}" },
+        target: {
+          type: "object",
+          description:
+            "What makes the goal measurable; the Goals dashboard tracks it. source: test (a benchmark test by name; times in seconds with unit 's'), " +
+            "weight (kg), e1rm (estimated 1RM; name = exercise), weekly_km / weekly_minutes / weekly_sessions (name = sport, or omit for all). " +
+            "e.g. {source:'test', name:'5 km time trial', value:1320, unit:'s', direction:'down'} or {source:'e1rm', name:'back squat', value:140, unit:'kg', direction:'up'}. " +
+            "Give baseline (and baseline_date) when the starting value isn't logged yet.",
+          required: ["source", "unit", "direction"],
+          properties: {
+            source: { type: "string", enum: ["test", "weight", "e1rm", "weekly_km", "weekly_minutes", "weekly_sessions"] },
+            name: str("Test name, exercise or sport"),
+            value: num("The target number"),
+            unit: str("e.g. s, kg, km, min, reps, sessions"),
+            direction: { type: "string", enum: ["up", "down"], description: "down = lower is better (times, weight loss)" },
+            baseline: num("Starting value"),
+            baseline_date: { ...DATE, description: "When the baseline was measured" },
+          },
+          additionalProperties: false,
+        },
         metrics: { type: "array", items: { type: "string" }, description: "Metrics to track, e.g. ['weekly km', 'easy pace']" },
         tests: { type: "array", items: { type: "string" }, description: "Benchmark tests, e.g. ['5 km time trial every 4 weeks']" },
       },
       additionalProperties: false,
     },
     run: async (ctx, i) => {
+      if (i.target?.source === "test" && !i.target.name) return { result: { error: "A test target needs the test's name." } };
+      if (i.target?.source === "e1rm" && !i.target.name) return { result: { error: "An e1rm target needs the exercise name." } };
       const values = {
         ...(i.title !== undefined && { title: i.title }),
         ...(i.sport !== undefined && { sport: i.sport }),

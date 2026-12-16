@@ -31,7 +31,11 @@ Dashboards above the chat show your progress.
   - **Quick log:** water and your usual meals in one tap, even without signal.
 - **Calendar sync.** Planned sessions, events and season phases in your phone's calendar through a
   private subscription link, updated as the plan changes.
-- **Dashboards.** Training (week, load, goals and tests), Strength (estimated 1RM, volume), Diet
+- **Goals dashboard.** Every measurable goal (a test time, body weight, an estimated 1RM or weekly
+  volume) gets a progress card: start, now, target, how far along you are against the pace needed
+  to reach it by the deadline, and a chart with the target line. Add and edit races, competitions
+  and other events with their dates right there; the season plan sits alongside.
+- **Dashboards.** Training (week, load, weekly review), Strength (estimated 1RM, volume), Diet
   (today against targets, 14-day trends) and Health (sleep, HRV against your normal range, weight).
 - **Your choice of AI.** Claude, Gemini (free tier), ChatGPT, or a local model with Ollama.
 

@@ -108,11 +108,19 @@ export function LineChart({
   bandLabel = "normal range",
   note,
   height = 150,
+  target,
+  targetLabel = "target",
+  format,
 }: {
   title: string;
   points: Point[];
   unit: string;
   digits?: number;
+  /** A goal line, e.g. the target time. */
+  target?: number | null;
+  targetLabel?: string;
+  /** Show values another way, e.g. seconds as m:ss (the unit is then left out). */
+  format?: (v: number) => string;
   avg?: number | null;
   avgLabel?: string;
   /** A shaded range, e.g. Garmin's normal HRV range. */
@@ -123,7 +131,8 @@ export function LineChart({
 }) {
   const H = height;
   const n = points.length;
-  const vals = points.map((p) => p.value).concat(avg != null ? [avg] : [], band ? [band.low, band.high] : []);
+  const vals = points.map((p) => p.value).concat(avg != null ? [avg] : [], band ? [band.low, band.high] : [], target != null ? [target] : []);
+  const show = (v: number, d = digits) => (format ? format(v) : `${fmt(v, d)} ${unit}`);
   const [lo, hi] = n ? niceRange(vals) : [0, 1];
   const x = (k: number) => (n <= 1 ? (PAD.l + W - PAD.r) / 2 : PAD.l + (k * (W - PAD.l - PAD.r)) / (n - 1));
   const y = (v: number) => PAD.t + (1 - (v - lo) / (hi - lo)) * (H - PAD.t - PAD.b);
@@ -135,25 +144,26 @@ export function LineChart({
   return (
     <ChartFrame
       title={title}
-      note={[note, band && n > 1 ? `Shaded: ${bandLabel} ${fmt(band.low)}–${fmt(band.high)} ${unit}` : null, avg != null && n > 1 ? `Dashed: ${avgLabel} ${fmt(avg, digits)} ${unit}` : null].filter(Boolean).join(" · ") || undefined}
-      table={[...points].reverse().map((p) => [shortDate(p.date), `${fmt(p.value, digits)} ${unit}`])}
+      note={[note, band && n > 1 ? `Shaded: ${bandLabel} ${fmt(band.low)}–${fmt(band.high)} ${unit}` : null, avg != null && n > 1 ? `Dashed: ${avgLabel} ${show(avg)}` : null, target != null && n > 1 ? `Dashed: ${targetLabel} ${show(target)}` : null].filter(Boolean).join(" · ") || undefined}
+      table={[...points].reverse().map((p) => [shortDate(p.date), show(p.value)])}
     >
       {!n ? (
         <p className="chart-empty">No data yet.</p>
       ) : n === 1 ? (
         <p className="chart-empty">
-          One value so far: <strong>{fmt(points[0]!.value, digits)} {unit}</strong> on {shortDate(points[0]!.date)}. The trend shows from the second.
+          One value so far: <strong>{show(points[0]!.value)}</strong> on {shortDate(points[0]!.date)}. The trend shows from the second.
         </p>
       ) : (
-        <svg ref={ref} viewBox={`0 0 ${W} ${H}`} className="chart" role="img" aria-label={`${title}: latest ${fmt(last!.value, digits)} ${unit}`} {...handlers}>
+        <svg ref={ref} viewBox={`0 0 ${W} ${H}`} className="chart" role="img" aria-label={`${title}: latest ${show(last!.value)}`} {...handlers}>
           {ticks.map((t) => (
             <g key={t}>
               <line x1={PAD.l} x2={W - PAD.r} y1={y(t)} y2={y(t)} className="grid" />
               <text x={PAD.l - 6} y={y(t) + 3} className="axis" textAnchor="end">
-                {fmt(t, Number.isInteger(t) ? 0 : 1)}
+                {format ? format(t) : fmt(t, Number.isInteger(t) ? 0 : 1)}
               </text>
             </g>
           ))}
+          {target != null && <line x1={PAD.l} x2={W - PAD.r} y1={y(target)} y2={y(target)} className="ref-line target" />}
           {band && <rect x={PAD.l} y={y(band.high)} width={W - PAD.l - PAD.r} height={y(band.low) - y(band.high)} className="band" />}
           {avg != null && <line x1={PAD.l} x2={W - PAD.r} y1={y(avg)} y2={y(avg)} className="ref-line" />}
           <polyline points={points.map((p, k) => `${x(k)},${y(p.value)}`).join(" ")} className="series-line" />
@@ -168,7 +178,7 @@ export function LineChart({
             <g pointerEvents="none">
               <line x1={x(i!)} x2={x(i!)} y1={PAD.t} y2={H - PAD.b} className="crosshair" />
               <circle cx={x(i!)} cy={y(sel.value)} r={5} className="series-dot ring" />
-              <Tooltip x={x(i!)} lines={[shortDate(sel.date), `${fmt(sel.value, digits)} ${unit}`]} />
+              <Tooltip x={x(i!)} lines={[shortDate(sel.date), show(sel.value)]} />
             </g>
           )}
         </svg>

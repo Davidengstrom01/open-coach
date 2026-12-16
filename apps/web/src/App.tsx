@@ -6,7 +6,7 @@ import { Dashboard, type Area } from "./Dashboards.tsx";
 import { disablePush, enablePush, pushState, type PushState } from "./push.ts";
 
 type View = "chat" | "settings" | Area;
-const VIEWS: View[] = ["chat", "settings", "training", "strength", "diet", "health"];
+const VIEWS: View[] = ["chat", "settings", "goals", "training", "strength", "diet", "health"];
 
 /** In-app views live in the URL hash (#training), so the phone's back button and links work. */
 function useView() {

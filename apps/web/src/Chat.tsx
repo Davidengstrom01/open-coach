@@ -25,6 +25,7 @@ interface Today {
   training: { sessions7d: number; minutes7d: number };
   strength: { sessions7d: number; lastDate: string | null };
   health: { weightKg: number | null; restingHr: number | null; hrvMs: number | null; sleepH: number | null };
+  goals: { total: number; measured: number; onTrack: number; nextEvent: { name: string; daysTo: number; priority: string } | null };
 }
 
 const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -34,7 +35,16 @@ const pct = (v: number, t: number | null) => (t ? `${Math.min(100, Math.round((v
 
 function Tiles({ today, onOpen }: { today: Today | null; onOpen: (a: Area) => void }) {
   const t = today;
+  const g = t?.goals;
+  const until = (n: number) => (n === 0 ? "today" : n < 21 ? `in ${n} days` : `in ${Math.round(n / 7)} weeks`);
   const tiles: { area: Area; name: string; value: string; note: string; bar: string | null }[] = [
+    {
+      area: "goals",
+      name: "Goals",
+      value: g?.nextEvent ? until(g.nextEvent.daysTo) : g?.measured ? `${g.onTrack} of ${g.measured} on track` : g ? `${g.total} ${g.total === 1 ? "goal" : "goals"}` : "–",
+      note: g?.nextEvent ? g.nextEvent.name : g?.measured ? "measurable goals" : g?.total ? "tap to make them measurable" : "set one with the coach",
+      bar: null,
+    },
     { area: "training", name: "This week", value: t ? `${t.training.sessions7d} ${t.training.sessions7d === 1 ? "session" : "sessions"}` : "–", note: t ? `${t.training.minutes7d} min` : "", bar: null },
     {
       area: "strength",

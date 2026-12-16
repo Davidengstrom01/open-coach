@@ -1,9 +1,9 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { api, errorText } from "./api.ts";
 import { BarChart, LineChart, Progress, sportColor, StackedWeeks } from "./charts.tsx";
 import { onQueueChange, pendingCount, quickLog } from "./quicklog.ts";
 
-export type Area = "training" | "strength" | "diet" | "health";
+export type Area = "goals" | "training" | "strength" | "diet" | "health";
 
 const shortDate = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
 const weekday = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString([], { weekday: "narrow" });
@@ -23,6 +23,7 @@ const mmss = (s: number) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).
 const showResult = (r: { value: number; unit: string }) => (r.unit === "s" ? mmss(r.value) : `${r.value} ${r.unit}`);
 
 const ASK: Record<Area, string> = {
+  goals: "About my goals: ",
   training: "About my training: ",
   strength: "About my strength progress: ",
   diet: "About my food today: ",
@@ -42,6 +43,7 @@ export function Dashboard({ area, onBack, onAsk }: { area: Area; onBack: () => v
         <h1>{title}</h1>
       </header>
       <div className="dash-body">
+        {area === "goals" && <Goals onAsk={onAsk} />}
         {area === "training" && <Training />}
         {area === "strength" && <Strength />}
         {area === "diet" && <Diet onAsk={onAsk} />}
@@ -81,7 +83,7 @@ interface GoalResult {
   count: number;
 }
 
-interface EventItem { id: string; name: string; date: string; sport: string | null; priority: string; format: string | null; target: string | null; result: string | null; status: string; daysTo?: number }
+interface EventItem { id: string; name: string; date: string; sport: string | null; priority: string; format: string | null; location?: string | null; target: string | null; result: string | null; status: string; notes?: string | null; daysTo?: number }
 interface SeasonData {
   name: string;
   startsOn: string;
@@ -93,9 +95,6 @@ interface SeasonData {
 }
 interface TrainingData {
   today: string;
-  season: SeasonData | null;
-  events: EventItem[];
-  pastEvents: EventItem[];
   review: { at: string; content: string } | null;
   goals: { id: string; title: string; horizon: string; deadline: string | null; tests: string[]; metrics: string[]; results: GoalResult[] }[];
   loadWeeks: { start: string; load: number; km: number }[];
@@ -211,14 +210,17 @@ function Season({ s, events, today }: { s: SeasonData; events: EventItem[]; toda
   );
 }
 
-function Events({ events, past }: { events: EventItem[]; past: EventItem[] }) {
-  if (!events.length && !past.length) return null;
+function Events({ events, past, onEdit }: { events: EventItem[]; past: EventItem[]; onEdit: (e: EventItem | null) => void }) {
   return (
     <section className="card">
-      <h2>Events</h2>
+      <div className="row">
+        <h2>Events</h2>
+        <button className="link" onClick={() => onEdit(null)}>+ Add event</button>
+      </div>
+      {!events.length && !past.length && <p>Add the races, competitions, matches or test days you're training for. The coach plans around them.</p>}
       <ul className="list">
         {events.map((e) => (
-          <li key={e.id} className="event">
+          <li key={e.id} className="event" role="button" tabIndex={0} onClick={() => onEdit(e)} onKeyDown={(k) => k.key === "Enter" && onEdit(e)}>
             <span className={`prio p${e.priority}`} aria-label={`Priority ${e.priority}`}>{e.priority}</span>
             <span className="list-main">
               <strong>{e.name}</strong>
@@ -231,7 +233,7 @@ function Events({ events, past }: { events: EventItem[]; past: EventItem[] }) {
           </li>
         ))}
         {past.map((e) => (
-          <li key={e.id} className="event past">
+          <li key={e.id} className="event past" role="button" tabIndex={0} onClick={() => onEdit(e)} onKeyDown={(k) => k.key === "Enter" && onEdit(e)}>
             <span className={`prio p${e.priority}`} aria-label={`Priority ${e.priority}`}>{e.priority}</span>
             <span className="list-main">
               <strong>{e.name}</strong>
@@ -242,6 +244,251 @@ function Events({ events, past }: { events: EventItem[]; past: EventItem[] }) {
         ))}
       </ul>
     </section>
+  );
+}
+
+// ---------- Goals ----------
+
+interface Target { source: string; name?: string; value?: number; unit: string; direction: "up" | "down"; baseline?: number }
+interface GoalItem {
+  id: string;
+  title: string;
+  sport: string | null;
+  horizon: string;
+  status: string;
+  deadline: string | null;
+  tests: string[];
+  progress: {
+    target: Target;
+    weekly: boolean;
+    points: { date: string; value: number }[];
+    baseline: { date: string; value: number } | null;
+    latest: { date: string; value: number } | null;
+    fraction: number | null;
+    expectedFraction: number | null;
+    status: "achieved" | "ahead" | "on_track" | "behind" | "no_data" | "no_target";
+  } | null;
+}
+interface GoalsData { today: string; goals: GoalItem[]; season: SeasonData | null; events: EventItem[]; pastEvents: EventItem[] }
+
+/** Seconds as m:ss or h:mm:ss; everything else with its unit. */
+export function showValue(v: number, unit: string) {
+  if (unit === "s") {
+    const t = Math.round(v);
+    const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), s = t % 60;
+    return h ? `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}` : `${m}:${String(s).padStart(2, "0")}`;
+  }
+  return `${Math.round(v * 10) / 10} ${unit}`;
+}
+
+const STATUS: Record<string, string> = { achieved: "Achieved", ahead: "Ahead of pace", on_track: "On track", behind: "Behind pace" };
+const SOURCE_NAME: Record<string, string> = { test: "test", weight: "weight", e1rm: "estimated 1RM", weekly_km: "km per week", weekly_minutes: "minutes per week", weekly_sessions: "sessions per week" };
+
+function GoalCard({ g, today, onAsk }: { g: GoalItem; today: string; onAsk: (draft: string) => void }) {
+  const p = g.progress;
+  const t = p?.target;
+  const left = g.deadline ? Math.round((dayNum(g.deadline) - dayNum(today)) / 7) : null;
+  const what = t ? `${t.name ? `${cap(t.name)}` : cap(SOURCE_NAME[t.source] ?? t.source)}${t.name && t.source !== "test" ? ` · ${SOURCE_NAME[t.source]}` : ""}` : "";
+  const fr = p?.fraction != null ? Math.min(1, Math.max(0, p.fraction)) : null;
+  return (
+    <section className="card goal-card">
+      <div className="goal-head">
+        <h2>{g.title}</h2>
+        <span className="goal-meta">
+          {g.horizon === "long_term" && <span className="tag">Long-term</span>}
+          {g.deadline && <span className="muted small">by {dayMonth(g.deadline, true)}{left != null && left >= 0 ? ` · ${left} weeks left` : ""}</span>}
+        </span>
+      </div>
+
+      {!p || t?.value == null ? (
+        <>
+          <p>{p ? `Tracking ${what}, but there's no target number yet.` : "Not measurable yet: there's no number to track."}</p>
+          <button className="secondary" onClick={() => onAsk(`Let's make my goal "${g.title}" measurable: what number should we track, and what's my target by when?`)}>
+            Make it measurable
+          </button>
+        </>
+      ) : (
+        <>
+          <p className="muted small">{what}{t!.direction === "down" ? " · lower is better" : ""}</p>
+          <div className="goal-nums">
+            <div><span className="muted small">Start</span><strong>{p.baseline ? showValue(p.baseline.value, t!.unit) : "–"}</strong></div>
+            <div><span className="muted small">{p.weekly ? "Last week" : "Now"}</span><strong>{p.latest ? showValue(p.latest.value, t!.unit) : "–"}</strong></div>
+            <div><span className="muted small">Target</span><strong>{showValue(t!.value!, t!.unit)}</strong></div>
+          </div>
+          {p.status === "no_data" ? (
+            <p>
+              No result yet.{" "}
+              {t!.source === "test" ? `Log a ${t!.name} to see progress.` : t!.source === "weight" ? "Weigh in on the Health dashboard." : "It fills in as you train."}
+            </p>
+          ) : (
+            <>
+              {fr != null && (
+                <div className="goal-progress" role="img" aria-label={`${Math.round(fr * 100)}% of the way${p.expectedFraction != null ? `, ${Math.round(p.expectedFraction * 100)}% expected by now` : ""}`}>
+                  <div className="goal-track">
+                    <div className="goal-fill" style={{ width: `${fr * 100}%` }} />
+                    {p.expectedFraction != null && p.status !== "achieved" && <span className="goal-expected" style={{ left: `${p.expectedFraction * 100}%` }} />}
+                  </div>
+                  <div className="row small">
+                    <span>{Math.round(fr * 100)}% of the way{p.expectedFraction != null && p.status !== "achieved" ? ` · ${Math.round(p.expectedFraction * 100)}% expected by now` : ""}</span>
+                    {STATUS[p.status] && <span className={`status ${p.status}`}>{STATUS[p.status]}</span>}
+                  </div>
+                </div>
+              )}
+              {fr == null && STATUS[p.status] && <span className={`status ${p.status}`}>{STATUS[p.status]}</span>}
+            </>
+          )}
+          {p.points.length > 0 &&
+            (p.weekly ? (
+              <BarChart title="Per week" points={p.points} unit={t!.unit} target={t!.value} weekly digits={t!.unit === "km" ? 1 : 0} note="Last 12 weeks; the last bar is this week so far" />
+            ) : (
+              <LineChart title="Results" points={p.points} unit={t!.unit} target={t!.value} format={t!.unit === "s" ? (v) => showValue(v, "s") : undefined} digits={1} />
+            ))}
+        </>
+      )}
+    </section>
+  );
+}
+
+function EventForm({ e, today, onDone }: { e: EventItem | null; today: string; onDone: () => void }) {
+  const [f, setF] = useState({
+    name: e?.name ?? "",
+    date: e?.date ?? "",
+    sport: e?.sport ?? "",
+    priority: e?.priority ?? "B",
+    format: e?.format ?? "",
+    location: e?.location ?? "",
+    target: e?.target ?? "",
+    result: e?.result ?? "",
+    status: e?.status ?? "planned",
+  });
+  const [msg, setMsg] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const set = (k: keyof typeof f) => (ev: { target: { value: string } }) => setF({ ...f, [k]: ev.target.value });
+  const past = f.date !== "" && f.date <= today;
+  const save = async (ev: FormEvent) => {
+    ev.preventDefault();
+    setBusy(true);
+    setMsg(null);
+    const blank = (v: string) => (v.trim() ? v.trim() : null);
+    const body = { name: f.name.trim(), date: f.date, sport: blank(f.sport), priority: f.priority, format: blank(f.format), location: blank(f.location), target: blank(f.target), result: blank(f.result), status: f.status };
+    try {
+      await api(e ? `/api/events/${e.id}` : "/api/events", body, e ? "PUT" : "POST");
+      onDone();
+    } catch (err) {
+      setMsg(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const remove = async () => {
+    if (!e || !confirm(`Delete ${e.name}?`)) return;
+    await api(`/api/events/${e.id}`, undefined, "DELETE").then(onDone, (err) => setMsg(errorText(err)));
+  };
+  return (
+    <section className="card">
+      <h2>{e ? "Edit event" : "Add event"}</h2>
+      <form className="form" onSubmit={save}>
+        <label>Name<input required maxLength={120} value={f.name} onChange={set("name")} placeholder="e.g. Stockholm Marathon" /></label>
+        <div className="form-row">
+          <label>Date<input required type="date" value={f.date} onChange={set("date")} /></label>
+          <label>
+            Priority
+            <select value={f.priority} onChange={set("priority")}>
+              <option value="A">A · main target</option>
+              <option value="B">B · important</option>
+              <option value="C">C · tune-up</option>
+            </select>
+          </label>
+        </div>
+        <div className="form-row">
+          <label>Sport<input maxLength={60} value={f.sport} onChange={set("sport")} placeholder="e.g. running" /></label>
+          <label>Distance or format<input maxLength={120} value={f.format} onChange={set("format")} placeholder="e.g. 42.2 km" /></label>
+        </div>
+        <label>Target<input maxLength={120} value={f.target} onChange={set("target")} placeholder="e.g. under 3:30" /></label>
+        <label>Where<input maxLength={120} value={f.location} onChange={set("location")} /></label>
+        {(past || e?.result) && (
+          <div className="form-row">
+            <label>Result<input maxLength={120} value={f.result} onChange={set("result")} placeholder="e.g. 3:27:40" /></label>
+            <label>
+              Status
+              <select value={f.status} onChange={set("status")}>
+                <option value="planned">Planned</option>
+                <option value="done">Done</option>
+                <option value="dnf">DNF</option>
+                <option value="dns">DNS</option>
+                <option value="cancelled">Cancelled</option>
+              </select>
+            </label>
+          </div>
+        )}
+        {msg && <p className="error">{msg}</p>}
+        <div className="row">
+          <button type="submit" disabled={busy}>Save</button>
+          <button type="button" className="secondary" onClick={onDone}>Cancel</button>
+          {e && <button type="button" className="secondary danger" onClick={() => void remove()}>Delete</button>}
+        </div>
+      </form>
+    </section>
+  );
+}
+
+function Goals({ onAsk }: { onAsk: (draft: string) => void }) {
+  const { data: d, error, reload } = useData<GoalsData>("goals");
+  const [editing, setEditing] = useState<EventItem | null | undefined>(undefined);
+  return (
+    <Loading error={error} ready={!!d}>
+      {() => {
+        const active = d!.goals.filter((g) => g.status === "active");
+        const longTerm = active.filter((g) => g.horizon === "long_term");
+        const rest = active.filter((g) => g.horizon !== "long_term");
+        const achieved = d!.goals.filter((g) => g.status === "achieved");
+        return (
+          <>
+            {!active.length && (
+              <section className="card">
+                <h2>No goals yet</h2>
+                <p>Tell the coach what you're aiming for. Goals with a number, like a time, a weight or a lift, get a progress card here.</p>
+                <button onClick={() => onAsk("I'd like to set a goal: ")}>Set a goal with the coach</button>
+              </section>
+            )}
+            {rest.map((g) => <GoalCard key={g.id} g={g} today={d!.today} onAsk={onAsk} />)}
+            {editing !== undefined ? (
+              <EventForm e={editing} today={d!.today} onDone={() => { setEditing(undefined); reload(); }} />
+            ) : (
+              <Events events={d!.events} past={d!.pastEvents} onEdit={setEditing} />
+            )}
+            {d!.season ? (
+              <Season s={d!.season} events={d!.events} today={d!.today} />
+            ) : (
+              <section className="card">
+                <h2>Season</h2>
+                <p>No season planned yet. Add an event, then ask the coach to plan the season around it.</p>
+                <button className="secondary" onClick={() => onAsk("Plan my season around my events: ")}>Plan a season with the coach</button>
+              </section>
+            )}
+            {longTerm.length > 0 && (
+              <>
+                <h3 className="section-title">Long-term</h3>
+                {longTerm.map((g) => <GoalCard key={g.id} g={g} today={d!.today} onAsk={onAsk} />)}
+              </>
+            )}
+            {achieved.length > 0 && (
+              <section className="card">
+                <h2>Achieved</h2>
+                <ul className="list">
+                  {achieved.map((g) => (
+                    <li key={g.id} className="list-row static">
+                      <span className="list-main"><strong>{g.title}</strong></span>
+                      <span className="list-value">{g.progress?.latest ? showValue(g.progress.latest.value, g.progress.target.unit) : ""}</span>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+          </>
+        );
+      }}
+    </Loading>
   );
 }
 
@@ -272,51 +519,7 @@ function Training() {
             <Stat label="Planned left" value={String(d!.week.plannedLeft)} note="this week" />
           </div>
 
-          {d!.season ? (
-            <Season s={d!.season} events={d!.events} today={d!.today} />
-          ) : (
-            <section className="card">
-              <h2>Season</h2>
-              <p>No season planned yet. Tell the coach about a race, competition or bigger goal, and it can plan the season around it.</p>
-            </section>
-          )}
-          <Events events={d!.events} past={d!.pastEvents} />
           {d!.review && <Review review={d!.review} />}
-
-          {d!.goals.length > 0 && (
-            <section className="card">
-              <h2>Goals</h2>
-              <ul className="list">
-                {d!.goals.map((g) => {
-                  const untested = g.tests.filter((t) => !g.results.some((r) => t.toLowerCase().startsWith(r.name.toLowerCase().split(" ").slice(0, 3).join(" "))));
-                  return (
-                    <li key={g.id} className="goal">
-                      <strong>{g.title}</strong>
-                      {(g.horizon === "long_term" || g.deadline) && (
-                        <span className="goal-meta">
-                          {g.horizon === "long_term" && <span className="tag">Long-term</span>}
-                          {g.deadline && <span className="muted small">by {dayMonth(g.deadline, true)}</span>}
-                        </span>
-                      )}
-                      {g.results.map((r) => {
-                        const better = r.count > 1 && r.latest.value !== r.first.value;
-                        return (
-                          <div key={r.name} className="goal-result">
-                            <span>{r.name}</span>
-                            <span>
-                              <strong>{showResult(r.latest)}</strong>
-                              {better ? <span className="muted"> (from {showResult(r.first)})</span> : null}
-                            </span>
-                          </div>
-                        );
-                      })}
-                      {untested.length > 0 && <p className="muted small">Not tested yet: {untested.join(" · ")}</p>}
-                    </li>
-                  );
-                })}
-              </ul>
-            </section>
-          )}
 
           <section className="card">
             <h2>This week</h2>

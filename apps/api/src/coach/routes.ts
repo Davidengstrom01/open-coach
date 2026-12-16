@@ -3,6 +3,8 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { auditLog, healthDays, images, messages, plannedSessions, trainingSessions, users, type Db } from "@open-coach/db";
 import type { Encryptor } from "../lib/crypto.js";
 import { undoWrite } from "./audit.js";
+import { seasonOverview } from "./season.js";
+import { activeGoalsWithProgress } from "../goals/progress.js";
 import { buildContext } from "./context.js";
 import { LlmError, type RunTurn } from "./llm.js";
 import { BusyError, CantSeeImagesError, coachTurn, NoAiError, type MessageRow } from "./turn.js";
@@ -169,6 +171,20 @@ export async function chatRoutes(app: FastifyInstance, deps: ChatDeps) {
     },
   );
 
+  /** The Goals tile: the next event and how many measurable goals are on track. */
+  async function goalsTile(db: Db, userId: string, today: string) {
+    const [o, gs] = await Promise.all([seasonOverview(db, userId, today), activeGoalsWithProgress(db, userId, today)]);
+    const active = gs.filter((g) => g.goal.status === "active");
+    const measured = active.filter((g) => g.progress && g.progress.target.value != null && g.progress.status !== "no_data");
+    const next = o.nextA ?? o.upcoming[0] ?? null;
+    return {
+      total: active.length,
+      measured: measured.length,
+      onTrack: measured.filter((g) => ["achieved", "ahead", "on_track"].includes(g.progress!.status)).length,
+      nextEvent: next ? { name: next.name, daysTo: next.daysTo, priority: next.priority } : null,
+    };
+  }
+
   /** Numbers for the dashboard tiles at the top of the chat. */
   app.get("/api/today", { preHandler: requireUser }, async (req) => {
     const u = req.user!;
@@ -186,6 +202,7 @@ export async function chatRoutes(app: FastifyInstance, deps: ChatDeps) {
       training: { sessions7d: week.length, minutes7d: Math.round(week.reduce((a, s) => a + (s.durationS ?? 0), 0) / 60) },
       strength: { sessions7d: week.filter((s) => s.sport === "strength").length, lastDate: week.filter((s) => s.sport === "strength").map((s) => s.date).sort().at(-1) ?? null },
       health: { weightKg: weight?.w ?? null, restingHr: health?.restingHr ?? null, hrvMs: health?.hrvMs ?? null, sleepH: health?.sleepS ? Math.round((health.sleepS / 3600) * 10) / 10 : null },
+      goals: await goalsTile(db, u.id, today),
     };
   });
 }

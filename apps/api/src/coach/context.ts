@@ -15,6 +15,21 @@ import {
   type Db,
 } from "@open-coach/db";
 import { seasonFacts, seasonOverview } from "./season.js";
+import { goalProgress, type Progress } from "../goals/progress.js";
+
+/** One line on how a goal is going, for the coach. */
+function progressText(p: Progress | null | undefined) {
+  if (!p) return "not measurable yet (no target)";
+  const t = p.target;
+  const what = `${t.source}${t.name ? ` "${t.name}"` : ""}`;
+  const v = (x: number) => `${Math.round(x * 10) / 10} ${t.unit}`;
+  const parts = [`target ${what} ${t.value != null ? v(t.value) : "(no value)"} (${t.direction === "down" ? "lower is better" : "higher is better"})`];
+  if (p.baseline) parts.push(`start ${v(p.baseline.value)} on ${p.baseline.date}`);
+  parts.push(p.latest ? `latest ${v(p.latest.value)} on ${p.latest.date}` : "no result yet");
+  if (p.fraction != null) parts.push(`${Math.round(p.fraction * 100)}% of the way${p.expectedFraction != null ? `, ${Math.round(p.expectedFraction * 100)}% expected by now` : ""}`);
+  parts.push(`status ${p.status.replace("_", " ")}`);
+  return parts.join(", ");
+}
 import { TOOLS, type ToolContext } from "./tools.js";
 import { addDays, localDate, localNowText } from "./time.js";
 
@@ -35,6 +50,7 @@ How you work:
 - Use remember only for lasting facts the logs can't hold. Use forget when a saved fact is outdated.
 - The plan is yours to keep up to date. When the user moves, skips or swaps a session, or recovery is poor, change it with update_planned_session (say why). When they log a planned session, pass its planned_session_id. Before a new week starts, write it with plan_week.
 - Watch workouts: when Garmin is connected and a session has structure (intervals, swim sets, strength sets), prepare it with prepare_watch_workout (for the morning plan, prepare today's session). Nothing is sent until the user taps "Send to watch", so say that briefly; mention any exercise Garmin renamed.
+- Goals should be measurable: when a goal has a number to aim for but no target (see "not measurable yet" below), agree one with the user and save it with set_goal (goal_id + target). Log benchmark tests with the same name as the goal's target so progress shows.
 - The long run: seasons, phases and events work for any sport. When the user names a race, competition, match, meet or test day, save it with set_event (ask its priority if unclear: A = main target). When there is an A event or a long-term goal and no season, offer to plan one: set_season, then set_season_phases worked backwards from the A events (e.g. base → build → peak → taper → competition → recovery, adapted to the sport and the time left). Long multi-year ambitions are goals with horizon long_term. Every planned week should fit the current phase's focus and rough weekly hours; say so when you change the plan for it. After an event, ask how it went and save the result.
 - Variety: keep each day's purpose but rotate the format using the template's swap options, so a weekday doesn't repeat last week's session. Offer option A/B, add a small challenge or PB attempt now and then. Follow the user's progression rules (build weeks, deload, retests).
 
@@ -89,6 +105,7 @@ export async function buildContext(db: Db, userId: string): Promise<CoachContext
   ]);
 
   const season = await seasonOverview(db, userId, today);
+  const progress = new Map((await Promise.all(activeGoals.map(async (g) => [g.id, await goalProgress(db, userId, g, today)] as const))));
   const [lastReview] = await db.select().from(messages).where(and(eq(messages.userId, userId), eq(messages.kind, "weekly_review"))).orderBy(desc(messages.id)).limit(1);
 
   const { result: todayData } = await TOOLS.find((t) => t.name === "get_day")!.run(tool, { date: today });
@@ -105,7 +122,7 @@ export async function buildContext(db: Db, userId: string): Promise<CoachContext
         .filter(Boolean)
         .join("\n  "),
     activeGoals.length
-      ? "Active goals:\n" + activeGoals.map((g) => `  - [${g.id}] ${g.title}${g.horizon !== "season" ? ` (${g.horizon.replace("_", "-")})` : ""}${g.deadline ? ` (by ${g.deadline})` : ""}; tracks: ${JSON.stringify(g.metrics)}; tests: ${JSON.stringify(g.tests)}`).join("\n")
+      ? "Active goals:\n" + activeGoals.map((g) => `  - [${g.id}] ${g.title}${g.horizon !== "season" ? ` (${g.horizon.replace("_", "-")})` : ""}${g.deadline ? ` (by ${g.deadline})` : ""}; ${progressText(progress.get(g.id))}; tests: ${JSON.stringify(g.tests)}`).join("\n")
       : "Active goals: none yet. Start with goal setup.",
     seasonFacts(season),
     lastReview ? `Last weekly review (${localDate(tz, lastReview.createdAt)}): ${lastReview.content.length > 700 ? `${lastReview.content.slice(0, 700)}…` : lastReview.content}` : null,

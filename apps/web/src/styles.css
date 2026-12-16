@@ -195,3 +195,27 @@ button.link { height: auto; padding: 4px 6px; background: transparent; color: va
 .tag { display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 9px; font-size: 11px; font-weight: 600; background: var(--accent-soft); color: var(--accent); vertical-align: 2px; }
 .review { white-space: pre-wrap; color: var(--ink); }
 button.link { height: auto; padding: 0; background: none; color: var(--accent); font-weight: 600; align-self: flex-start; }
+
+/* Goals */
+.goal-card h2 { margin: 0; }
+.goal-head { display: flex; flex-direction: column; gap: 4px; }
+.goal-nums { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.goal-nums > div { display: flex; flex-direction: column; gap: 2px; }
+.goal-nums strong { font-size: 20px; font-variant-numeric: tabular-nums; }
+.goal-progress { display: flex; flex-direction: column; gap: 6px; }
+.goal-track { position: relative; height: 10px; border-radius: 5px; background: #e9ebe7; }
+.goal-fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 5px; background: var(--accent); min-width: 4px; }
+.goal-expected { position: absolute; top: -4px; bottom: -4px; width: 2px; margin-left: -1px; background: var(--ink); border-radius: 1px; }
+.status { display: inline-block; padding: 2px 8px; border-radius: 10px; font-size: 12px; font-weight: 600; border: 1px solid var(--line); color: var(--ink); white-space: nowrap; align-self: flex-start; }
+.status.achieved, .status.ahead, .status.on_track { background: var(--accent-soft); border-color: transparent; color: var(--accent); }
+.status.behind { background: #fdf1e6; border-color: transparent; color: #8a4b0f; }
+.section-title { margin: 8px 4px 0; font-size: 13px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+.form { display: flex; flex-direction: column; gap: 12px; }
+.form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.form-row label, .form label { min-width: 0; }
+.form input, .form select { width: 100%; box-sizing: border-box; }
+button.danger { color: var(--danger); }
+.ref-line.target { stroke: var(--ink); stroke-width: 1.5; stroke-dasharray: 6 3; }
+.event[role="button"] { cursor: pointer; }
+.row.small { font-size: 13px; color: var(--muted); }
+.goal-card .chart-card { border: 0; padding: 0; background: none; }
