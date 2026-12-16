@@ -1,6 +1,7 @@
 import { and, asc, desc, eq, gte, lte } from "drizzle-orm";
 import {
   dailySummaries,
+  garminAccounts,
   goals,
   healthDays,
   memories,
@@ -65,6 +66,7 @@ export async function buildContext(db: Db, userId: string): Promise<CoachContext
   const weekAgo = addDays(today, -7);
   const tool: ToolContext = { db, userId, tz, today };
 
+  const [garmin] = await db.select().from(garminAccounts).where(eq(garminAccounts.userId, userId));
   const [plan] = await db.select().from(plans).where(and(eq(plans.userId, userId), eq(plans.active, true))).orderBy(desc(plans.createdAt)).limit(1);
   const upcoming = await db
     .select()
@@ -88,6 +90,9 @@ export async function buildContext(db: Db, userId: string): Promise<CoachContext
   const facts = [
     `Now: ${localNowText(tz)} (${tz}). Today is ${today}.`,
     `User: ${user!.displayName}.`,
+    garmin
+      ? `Garmin: connected; synced ${garmin.lastSyncAt ? localNowText(tz, garmin.lastSyncAt) : "not yet"}${garmin.lastError ? ` (last sync failed: ${garmin.lastError}${garmin.lastError === "auth" ? " – ask the user to reconnect Garmin in Settings" : ""})` : ""}. Workouts and recovery data sync on their own; don't ask for numbers Garmin already has.`
+      : "Garmin: not connected (the user can connect it in Settings).",
     profile &&
       ["Profile:", line("born", profile.birthYear), line("sex", profile.sex), line("height cm", profile.heightCm), line("sports", profile.sports), line("equipment", profile.equipment), line("can train on ISO weekdays", profile.availableDays), line("notes", profile.notes)]
         .filter(Boolean)

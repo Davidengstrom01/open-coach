@@ -15,6 +15,13 @@
       "when": 1797422586800,
       "tag": "0001_push",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797425786284,
+      "tag": "0002_garmin",
+      "breakpoints": true
     }
   ]
 }

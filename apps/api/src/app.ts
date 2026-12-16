@@ -9,6 +9,9 @@ import { authRoutes } from "./auth/routes.js";
 import { runTurn as realRunTurn, type RunTurn } from "./coach/llm.js";
 import { chatRoutes } from "./coach/routes.js";
 import { dashboardRoutes } from "./dashboards/routes.js";
+import { HttpGarminBridge, type GarminBridge } from "./garmin/bridge.js";
+import { garminRoutes } from "./garmin/routes.js";
+import { configureGarmin } from "./garmin/sync.js";
 import { Pusher } from "./push/push.js";
 import { pushRoutes } from "./push/routes.js";
 import type { Encryptor } from "./lib/crypto.js";
@@ -24,6 +27,8 @@ export interface AppOptions {
   runTurn?: RunTurn;
   /** Injected in tests so nothing is sent to real push services. */
   pusher?: Pusher;
+  /** Injected in tests so Garmin is never called. */
+  garmin?: GarminBridge;
 }
 
 export async function buildApp(opts: AppOptions) {
@@ -48,6 +53,9 @@ export async function buildApp(opts: AppOptions) {
   await aiRoutes(app, { db: opts.db, enc: opts.enc, listModels: opts.listModels ?? realListModels });
   await chatRoutes(app, { db: opts.db, enc: opts.enc, runTurn: opts.runTurn ?? realRunTurn });
   await dashboardRoutes(app, { db: opts.db });
+  const garmin = opts.garmin ?? new HttpGarminBridge();
+  configureGarmin({ db: opts.db, enc: opts.enc, bridge: garmin });
+  await garminRoutes(app, { db: opts.db, enc: opts.enc, bridge: garmin });
   await pushRoutes(app, { db: opts.db, enc: opts.enc, pusher: opts.pusher ?? new Pusher(opts.db, opts.enc) });
 
   return app;

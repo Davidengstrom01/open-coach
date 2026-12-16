@@ -19,3 +19,13 @@ CMD ["node", "dist/index.js"]
 FROM caddy:2-alpine AS web
 COPY Caddyfile /etc/caddy/Caddyfile
 COPY --from=build /app/apps/web/dist /srv
+
+# Garmin bridge: the unofficial garminconnect library (Python) behind a tiny internal API.
+FROM python:3.12-slim AS garmin
+WORKDIR /app
+COPY apps/garmin/requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+COPY apps/garmin/bridge.py .
+USER nobody
+ENV PYTHONUNBUFFERED=1
+CMD ["python", "bridge.py"]

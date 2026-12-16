@@ -26,6 +26,13 @@ services:
       db: { condition: service_healthy }
 
 
+  # Garmin sync. Internal only: no ports are published; the api calls it with a shared secret.
+  garmin:
+    build: { context: ., target: garmin }
+    restart: unless-stopped
+    environment:
+      GARMIN_BRIDGE_SECRET: ${GARMIN_BRIDGE_SECRET}
+
   # Caddy serves the PWA, proxies /api and handles HTTPS ("proxy" + "web" in the plan).
   web:
     build: { context: ., target: web }

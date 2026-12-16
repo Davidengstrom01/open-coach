@@ -233,6 +233,7 @@ function Home({ user, onSignOut }: { user: User; onSignOut: () => void }) {
         <h2>{user.displayName}</h2>
         <p>Reminders, goals and targets are changed by asking the coach in the chat.</p>
       </div>
+      <Garmin />
       <Notifications />
       <div className="card">
         <h2>AI</h2>
@@ -309,6 +310,155 @@ function Notifications() {
             <button className="secondary" disabled={busy} onClick={() => void run(disablePush)}>Turn off</button>
           </div>
         </>
+      )}
+      {msg && <p className="muted">{msg}</p>}
+    </div>
+  );
+}
+
+interface GarminStatus {
+  connected: boolean;
+  name?: string | null;
+  lastSyncAt?: string | null;
+  lastSyncSummary?: string | null;
+  lastError?: string | null;
+  syncing?: boolean;
+  mfaPending?: boolean;
+}
+
+function Garmin() {
+  const [status, setStatus] = useState<GarminStatus | null>(null);
+  const [step, setStep] = useState<"idle" | "login" | "mfa">("idle");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const load = useCallback(() => {
+    api<GarminStatus>("/api/garmin/status").then(setStatus, () => setStatus({ connected: false }));
+  }, []);
+  useEffect(load, [load]);
+  useEffect(() => {
+    if (!status?.syncing) return;
+    const t = setTimeout(load, 4000);
+    return () => clearTimeout(t);
+  }, [status, load]);
+
+  const run = async (fn: () => Promise<void>) => {
+    setBusy(true);
+    setMsg(null);
+    try {
+      await fn();
+    } catch (e) {
+      setMsg(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const login = (e: FormEvent) => {
+    e.preventDefault();
+    void run(async () => {
+      const r = await api<{ mfa?: boolean; connected?: boolean }>("/api/garmin/login", { email, password });
+      setPassword("");
+      if (r.mfa) setStep("mfa");
+      else {
+        setStep("idle");
+        load();
+      }
+    });
+  };
+  const mfa = (e: FormEvent) => {
+    e.preventDefault();
+    void run(async () => {
+      await api("/api/garmin/mfa", { code });
+      setCode("");
+      setStep("idle");
+      load();
+    });
+  };
+
+  const when = (iso?: string | null) => (iso ? new Date(iso).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" }) : "not yet");
+  return (
+    <div className="card">
+      <h2>Garmin</h2>
+      {!status && <p>Checking…</p>}
+      {status?.connected && step === "idle" && (
+        <>
+          <p>
+            Connected{status.name ? ` as ${status.name}` : ""}. Sleep, HRV, readiness and workouts sync every 30 minutes and before the morning plan.
+          </p>
+          <p className="muted">
+            {status.syncing ? "Syncing now…" : `Last sync ${when(status.lastSyncAt)}${status.lastSyncSummary ? ` · ${status.lastSyncSummary}` : ""}`}
+          </p>
+          {status.lastError === "auth" && <p className="error">Garmin needs you to sign in again.</p>}
+          {status.lastError && status.lastError !== "auth" && <p className="error">The last sync failed ({status.lastError.replace(/_/g, " ")}). It will try again.</p>}
+          <div className="row">
+            <button
+              className="secondary"
+              disabled={busy || status.syncing}
+              onClick={() =>
+                void run(async () => {
+                  const r = await api<{ newWorkouts: number }>("/api/garmin/sync", {});
+                  setMsg(r.newWorkouts ? `Synced: ${r.newWorkouts} new ${r.newWorkouts === 1 ? "workout" : "workouts"}.` : "Synced. Nothing new.");
+                  load();
+                })
+              }
+            >
+              Sync now
+            </button>
+            {status.lastError === "auth" ? (
+              <button onClick={() => setStep("login")}>Sign in again</button>
+            ) : (
+              <button
+                className="secondary"
+                disabled={busy}
+                onClick={() =>
+                  void run(async () => {
+                    if (!confirm("Disconnect Garmin? Data already synced stays.")) return;
+                    await api("/api/garmin", undefined, "DELETE");
+                    load();
+                  })
+                }
+              >
+                Disconnect
+              </button>
+            )}
+          </div>
+        </>
+      )}
+      {status && !status.connected && step === "idle" && (
+        <>
+          <p>Connect your Garmin account so sleep, HRV, readiness and workouts arrive on their own.</p>
+          <button onClick={() => setStep("login")}>Connect Garmin</button>
+        </>
+      )}
+      {step === "login" && (
+        <form onSubmit={login} style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+          <p>Your Garmin Connect sign-in. The password goes to Garmin once and is not stored; your server keeps Garmin's login token, encrypted.</p>
+          <label>
+            Email
+            <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" required />
+          </label>
+          <label>
+            Password
+            <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required />
+          </label>
+          <div className="row">
+            <button disabled={busy}>{busy ? "Signing in…" : "Sign in"}</button>
+            <button type="button" className="secondary" onClick={() => setStep("idle")}>Cancel</button>
+          </div>
+          <p className="muted small">Garmin has no official app API for personal use; this uses the same sign-in as Garmin Connect's website, so it can stop working if Garmin changes it.</p>
+        </form>
+      )}
+      {step === "mfa" && (
+        <form onSubmit={mfa} style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+          <p>Garmin sent a code (by email or your authenticator app). Enter it here.</p>
+          <label>
+            Code
+            <input value={code} onChange={(e) => setCode(e.target.value)} inputMode="numeric" autoComplete="one-time-code" required />
+          </label>
+          <button disabled={busy}>{busy ? "Checking…" : "Confirm"}</button>
+        </form>
       )}
       {msg && <p className="muted">{msg}</p>}
     </div>

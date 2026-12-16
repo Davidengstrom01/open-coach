@@ -1,5 +1,6 @@
 import { and, eq, gte, lt } from "drizzle-orm";
-import { dailySummaries, messages, reminders, users, type Db } from "@open-coach/db";
+import { dailySummaries, garminAccounts, messages, reminders, users, type Db } from "@open-coach/db";
+import { runGarminSync } from "../garmin/sync.js";
 import { buildContext } from "../coach/context.js";
 import type { RunTurn } from "../coach/llm.js";
 import { addDays } from "../coach/time.js";
@@ -45,6 +46,7 @@ export async function runDueReminders(deps: JobDeps, now = new Date()): Promise<
       if (!at) continue;
       if (now.getTime() - (lastAttempt.get(r.id) ?? 0) < RETRY_MS) continue;
       lastAttempt.set(r.id, now.getTime());
+      if (r.kind === "followup_am") await freshGarmin(u.id, now, 10 * 60 * 1000, deps); // plan from last night's data
       try {
         const created = await coachTurn({ db, enc: deps.enc, runTurn: deps.runTurn, userId: u.id, text: INSTRUCTIONS[r.kind](r.label), saveAsUserMessage: false, replyKind: REPLY_KIND[r.kind]! });
         await db.update(reminders).set({ lastFiredAt: at }).where(eq(reminders.id, r.id));
@@ -111,6 +113,30 @@ export async function runDailySummaries(deps: JobDeps, now = new Date()): Promis
   return written;
 }
 
+/** Syncs Garmin if it hasn't been for `maxAgeMs` (and the last error isn't recent). Never throws. */
+async function freshGarmin(userId: string, now: Date, maxAgeMs: number, deps: JobDeps) {
+  const { db } = deps;
+  const [a] = await db.select().from(garminAccounts).where(eq(garminAccounts.userId, userId));
+  if (!a) return;
+  if (a.lastSyncAt && now.getTime() - a.lastSyncAt.getTime() < maxAgeMs) return;
+  if (a.lastErrorAt && now.getTime() - a.lastErrorAt.getTime() < 30 * 60 * 1000 && a.lastError !== "rate_limited") return;
+  if (a.lastError === "auth") return; // needs a new login from the user
+  try {
+    const r = await runGarminSync(userId);
+    if (r.newSessions.length) deps.log.info({ workouts: r.newSessions.length }, "Garmin workouts synced");
+  } catch (err) {
+    deps.log.warn({ err: (err as Error).message }, "Garmin sync failed");
+  }
+}
+
+/** Every 30 minutes between 05:00 and midnight local time. */
+export async function runGarminSyncs(deps: JobDeps, now = new Date()) {
+  for (const u of await deps.db.select().from(users)) {
+    const hour = Number(new Intl.DateTimeFormat("en-GB", { timeZone: u.timezone, hour: "2-digit", hourCycle: "h23" }).format(now));
+    if (hour >= 5) await freshGarmin(u.id, now, 30 * 60 * 1000, deps);
+  }
+}
+
 /** Ticks every 30 s. Never runs two ticks at once. */
 export function startScheduler(deps: JobDeps): () => void {
   let running = false;
@@ -119,6 +145,7 @@ export function startScheduler(deps: JobDeps): () => void {
     running = true;
     try {
       await runDueReminders(deps);
+      await runGarminSyncs(deps);
       await runDailySummaries(deps);
     } catch (err) {
       deps.log.warn({ err: (err as Error).message }, "scheduler tick failed");

@@ -99,6 +99,8 @@ else
   info "keeping existing .env (secrets unchanged)"
   [ -n "$(get_env APP_ENCRYPTION_KEY)" ] || set_env APP_ENCRYPTION_KEY "$(openssl rand -base64 32)"
 fi
+# Shared secret for the internal Garmin bridge.
+[ -n "$(get_env GARMIN_BRIDGE_SECRET)" ] || set_env GARMIN_BRIDGE_SECRET "$(openssl rand -hex 32)"
 
 # Ports: keep what .env has if still ours, otherwise find free ones.
 running=$(docker compose ps -q 2>/dev/null | wc -l)

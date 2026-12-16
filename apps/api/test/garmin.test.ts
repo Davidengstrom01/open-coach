@@ -1,0 +1,134 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { asc, eq, sql } from "drizzle-orm";
+import { createDb, garminAccounts, healthDays, messages, plannedSessions, runMigrations, strengthSets, trainingSessions, users, type Db } from "@open-coach/db";
+import { buildApp } from "../src/app.js";
+import { createPairingToken } from "../src/auth/pairing.js";
+import { localDate } from "../src/coach/time.js";
+import { GarminBridgeError, type GarminActivity, type GarminBridge, type GarminDay } from "../src/garmin/bridge.js";
+import { runGarminSync, sportOf } from "../src/garmin/sync.js";
+import { Encryptor } from "../src/lib/crypto.js";
+
+describe("Garmin sport names", () => {
+  it("maps activity types onto the app's sports", () => {
+    expect(sportOf("lap_swimming")).toBe("swimming");
+    expect(sportOf("open_water_swimming")).toBe("swimming");
+    expect(sportOf("treadmill_running")).toBe("running");
+    expect(sportOf("strength_training")).toBe("strength");
+    expect(sportOf("cross_country_skiing_ws")).toBe("skiing");
+    expect(sportOf("indoor_cycling")).toBe("cycling");
+    expect(sportOf("hiit")).toBe("conditioning");
+    expect(sportOf("yoga")).toBe("mobility");
+    expect(sportOf("padel")).toBe("padel");
+  });
+});
+
+const url = process.env.TEST_DATABASE_URL;
+
+describe.skipIf(!url)("Garmin connect and sync (needs TEST_DATABASE_URL)", () => {
+  let db: Db;
+  let app: Awaited<ReturnType<typeof buildApp>>;
+  let cookie = "";
+  let userId = "";
+  let today = "";
+  const enc = new Encryptor(Buffer.alloc(32, 6).toString("base64"));
+  let tokenGen = 1;
+  let failAuth = false;
+  let dayData: GarminDay[] = [];
+  let acts: GarminActivity[] = [];
+  const bridge: GarminBridge = {
+    login: async (email, password) => (password === "right" ? { mfa: true, state: { cookies: "x" } } : Promise.reject(new GarminBridgeError("auth", 401))),
+    loginMfa: async (_s, code) => (code === "123456" ? { tokens: `{"t":${tokenGen}}`, name: "David" } : Promise.reject(new GarminBridgeError("auth", 401))),
+    days: async (tokens) => {
+      if (failAuth) throw new GarminBridgeError("auth", 401);
+      return { days: dayData, tokens: `{"t":${++tokenGen}}` };
+    },
+    activities: async () => ({ activities: acts, tokens: `{"t":${tokenGen}}` }),
+  };
+
+  beforeAll(async () => {
+    if (!/test/i.test(new URL(url!).pathname)) throw new Error("TEST_DATABASE_URL must name a *test* database");
+    db = createDb(url);
+    await db.execute(sql`drop schema if exists public cascade; drop schema if exists drizzle cascade; create schema public;`);
+    await runMigrations(db);
+    app = await buildApp({ db, enc, garmin: bridge, cookieSecure: false, logger: false });
+    const t = await createPairingToken(db, "setup");
+    const res = await app.inject({ method: "POST", url: "/api/pair/claim", payload: { token: t.token, displayName: "Me" } });
+    cookie = `oc_session=${res.cookies.find((c) => c.name === "oc_session")!.value}`;
+    const [u] = await db.update(users).set({ timezone: "Europe/Stockholm" }).returning();
+    userId = u!.id;
+    today = localDate("Europe/Stockholm");
+    // logged by hand before Garmin was connected
+    await db.insert(trainingSessions).values({ userId, date: today, sport: "strength", title: "Leg day", durationS: 4000, source: "chat" });
+    await db.insert(healthDays).values({ userId, date: today, weightKg: 83, raw: { notes: "my note" } });
+    await db.insert(plannedSessions).values({ userId, date: today, sport: "swimming", title: "TEST – 400 m" });
+  });
+  afterAll(async () => {
+    await app?.close();
+    await db?.pool.end();
+  });
+
+  const post = (path: string, payload?: object) => app.inject({ method: "POST", url: path, headers: { cookie }, payload });
+
+  it("refuses a wrong password, then connects with a two-step code", async () => {
+    expect((await post("/api/garmin/login", { email: "d@example.com", password: "wrong" })).json()).toEqual({ error: "garmin_auth" });
+    expect((await post("/api/garmin/login", { email: "d@example.com", password: "right" })).json()).toEqual({ mfa: true });
+    expect((await post("/api/garmin/mfa", { code: "000000" })).statusCode).toBe(401);
+    const ok = await post("/api/garmin/mfa", { code: "123456" });
+    expect(ok.json()).toEqual({ connected: true, name: "David" });
+    const [a] = await db.select().from(garminAccounts);
+    expect(a!.tokensEnc).not.toContain('"t"'); // stored encrypted
+    await new Promise((r) => setTimeout(r, 50)); // the background first sync
+  });
+
+  it("merges recovery data into the day without losing what was logged by hand", async () => {
+    dayData = [{ date: today, sleep_s: 14340, sleep_score: 23, hrv_ms: 46, resting_hr: 54, readiness: 20, readiness_note: "Time to recharge", deep_min: 41 }];
+    acts = [];
+    const r = await runGarminSync(userId);
+    expect(r.days).toBe(1);
+    const [h] = await db.select().from(healthDays);
+    expect(h).toMatchObject({ hrvMs: 46, restingHr: 54, readiness: 20, sleepS: 14340, weightKg: 83 });
+    expect(h!.raw).toMatchObject({ notes: "my note", readiness_note: "Time to recharge", deep_min: 41, source: "garmin" });
+    expect(enc.decrypt((await db.select().from(garminAccounts))[0]!.tokensEnc)).toMatch(/"t":\d+/); // refreshed tokens saved
+  });
+
+  it("adds new workouts, matches ones logged by hand, marks the planned session done, never twice", async () => {
+    acts = [
+      { id: "111", start_local: `${today} 07:10:00`, name: "Pool Swim", type: "lap_swimming", duration_s: 2400, distance_m: 2000, avg_hr: 140, training_load: 60 },
+      { id: "222", start_local: `${today} 17:00:00`, name: "Strength", type: "strength_training", duration_s: 4065, avg_hr: 123, training_load: 47.4, sets: [{ exercise: "BARBELL_BACK_SQUAT", reps: 8, weight_kg: 100 }] },
+    ];
+    const r = await runGarminSync(userId);
+    expect(r.newSessions.map((s) => s.title)).toEqual(["TEST – 400 m"]);
+    expect(r.matched).toBe(1);
+    const all = await db.select().from(trainingSessions).orderBy(asc(trainingSessions.startedAt));
+    expect(all).toHaveLength(2);
+    const swim = all.find((s) => s.sport === "swimming")!;
+    expect(swim).toMatchObject({ source: "garmin", garminActivityId: "111", distanceM: 2000 });
+    expect(swim.startedAt!.toISOString()).toBe(`${today}T06:10:00.000Z`); // 07:10 Stockholm time
+    const legs = all.find((s) => s.sport === "strength")!;
+    expect(legs).toMatchObject({ title: "Leg day", garminActivityId: "222", avgHr: 123 });
+    expect(await db.select().from(strengthSets)).toHaveLength(0); // hand-logged session keeps its own sets
+    expect((await db.select().from(plannedSessions))[0]!.status).toBe("done");
+    const receipts = await db.select().from(messages).where(eq(messages.toolName, "garmin_sync"));
+    expect(receipts.map((m) => m.receipt)).toEqual([`From Garmin · TEST – 400 m · ${today}`]);
+
+    const again = await runGarminSync(userId);
+    expect(again.newSessions).toEqual([]);
+    expect(await db.select().from(trainingSessions)).toHaveLength(2);
+  });
+
+  it("shows status and asks for a new login when Garmin rejects the tokens", async () => {
+    let s = (await app.inject({ url: "/api/garmin/status", headers: { cookie } })).json();
+    expect(s).toMatchObject({ connected: true, name: "David", lastError: null });
+    expect(s.lastSyncSummary).toMatch(/days/);
+    failAuth = true;
+    expect((await post("/api/garmin/sync")).json()).toEqual({ error: "garmin_auth" });
+    s = (await app.inject({ url: "/api/garmin/status", headers: { cookie } })).json();
+    expect(s.lastError).toBe("auth");
+    failAuth = false;
+  });
+
+  it("disconnects", async () => {
+    await app.inject({ method: "DELETE", url: "/api/garmin", headers: { cookie } });
+    expect((await app.inject({ url: "/api/garmin/status", headers: { cookie } })).json()).toEqual({ connected: false, mfaPending: false });
+  });
+});

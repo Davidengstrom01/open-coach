@@ -18,6 +18,7 @@ import {
   type Db,
 } from "@open-coach/db";
 import { recordBatch, recordWrite } from "./audit.js";
+import { runGarminSync } from "../garmin/sync.js";
 import { addDays } from "./time.js";
 
 export interface ToolContext {
@@ -678,6 +679,19 @@ export const TOOLS: ToolDef[] = [
       await ctx.db.delete(reminders).where(eq(reminders.id, before.id));
       const auditId = await recordWrite(ctx.db, { userId: ctx.userId, tool: "delete_reminder", table: "reminders", action: "delete", before, after: null });
       return { result: { deleted: true }, receipt: `Reminder removed · ${before.label}`, auditId };
+    },
+  },
+  {
+    name: "sync_garmin",
+    description: "Pull the latest recovery data and workouts from Garmin now, e.g. when the user says they just finished a workout. Happens on its own every 30 minutes too.",
+    input_schema: { type: "object", properties: {}, additionalProperties: false },
+    run: async (ctx) => {
+      try {
+        const r = await runGarminSync(ctx.userId, { days: 2, activityDays: 3 });
+        return { result: { synced: true, days: r.days, new_workouts: r.newSessions, matched_existing: r.matched } };
+      } catch (e) {
+        return { result: { error: `Garmin sync failed: ${(e as Error).message}` } };
+      }
     },
   },
   {

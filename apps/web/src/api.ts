@@ -43,6 +43,12 @@ const messages: Record<string, string> = {
   no_ai: "Connect an AI in settings first.",
   busy: "Still answering your last message.",
   cannot_undo: "That was already undone.",
+  garmin_auth: "Garmin didn't accept that. Check the email, password or code.",
+  garmin_rate_limited: "Garmin is limiting sign-ins right now. Wait a few minutes and try again.",
+  garmin_garmin_unreachable: "Couldn't reach Garmin. Try again in a moment.",
+  garmin_bridge_unreachable: "The Garmin service on your server isn't running. Run the installer again.",
+  garmin_mfa_expired: "That code request expired. Sign in again.",
+  garmin_not_connected: "Garmin isn't connected.",
 };
 
 export function errorText(e: unknown): string {

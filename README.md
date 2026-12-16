@@ -53,6 +53,20 @@ encrypted on the server; the phone only ever sees its last 4 characters. Change 
   on a small GPU.
 - **Other local model**: any OpenAI-compatible server address.
 
+### Garmin
+
+Settings (gear) → Garmin → Connect: sign in with your Garmin Connect email and password (and the
+code Garmin sends, if two-step login is on). The password goes to Garmin once and is never stored;
+the server keeps Garmin's login token, encrypted. From then on sleep, HRV, resting HR, Body Battery,
+stress, readiness, weight and workouts sync every 30 minutes (05:00–midnight) and right before the
+morning plan. Workouts you already logged by hand are matched rather than duplicated, and a planned
+session is marked done when its workout arrives.
+
+Garmin has no official API for personal use. The sync runs in a small internal Python service
+(`apps/garmin`, the unofficial [garminconnect](https://github.com/cyberjunky/python-garminconnect)
+library) that only the app can reach. It can stop working when Garmin changes its sign-in; updating
+the library usually fixes it.
+
 ### Check-ins and notifications
 
 The server runs the coach's schedule itself: the morning plan and evening follow-up at the times

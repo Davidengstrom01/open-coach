@@ -469,3 +469,19 @@ export const pushSubscriptions = pgTable("push_subscriptions", {
   createdAt: createdAt(),
   lastSuccessAt: timestamp("last_success_at", { withTimezone: true }),
 });
+
+// ---------- Garmin ----------
+
+/** The user's Garmin connection: login tokens (encrypted), never the password. */
+export const garminAccounts = pgTable("garmin_accounts", {
+  userId: uuid("user_id")
+    .primaryKey()
+    .references(() => users.id, { onDelete: "cascade" }),
+  tokensEnc: text("tokens_enc").notNull(),
+  displayName: text("display_name"),
+  connectedAt: createdAt(),
+  lastSyncAt: timestamp("last_sync_at", { withTimezone: true }),
+  lastSyncSummary: text("last_sync_summary"),
+  lastError: text("last_error"),
+  lastErrorAt: timestamp("last_error_at", { withTimezone: true }),
+});
