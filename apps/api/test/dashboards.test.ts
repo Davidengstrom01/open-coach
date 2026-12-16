@@ -1,0 +1,111 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { sql } from "drizzle-orm";
+import { createDb, healthDays, meals, nutritionTargets, plannedSessions, plans, runMigrations, strengthSets, trainingSessions, users, type Db } from "@open-coach/db";
+import { buildApp } from "../src/app.js";
+import { createPairingToken } from "../src/auth/pairing.js";
+import { addDays, localDate } from "../src/coach/time.js";
+import { e1rm, weekStart } from "../src/dashboards/routes.js";
+import { Encryptor } from "../src/lib/crypto.js";
+
+describe("dashboard maths", () => {
+  it("finds the Monday of a week", () => {
+    expect(weekStart("2026-12-16")).toBe("2026-12-14"); // Wed
+    expect(weekStart("2026-12-14")).toBe("2026-12-14"); // Mon
+    expect(weekStart("2026-12-20")).toBe("2026-12-14"); // Sun
+  });
+  it("estimates 1RM only for 1-10 reps", () => {
+    expect(e1rm(100, 1)).toBe(100);
+    expect(e1rm(100, 8)).toBe(126.7);
+    expect(e1rm(100, 12)).toBeNull();
+    expect(e1rm(0, 5)).toBeNull();
+  });
+});
+
+const url = process.env.TEST_DATABASE_URL;
+
+describe.skipIf(!url)("dashboard endpoints (needs TEST_DATABASE_URL)", () => {
+  let db: Db;
+  let app: Awaited<ReturnType<typeof buildApp>>;
+  let cookie = "";
+  let today = "";
+
+  beforeAll(async () => {
+    if (!/test/i.test(new URL(url!).pathname)) throw new Error("TEST_DATABASE_URL must name a *test* database");
+    db = createDb(url);
+    await db.execute(sql`drop schema if exists public cascade; drop schema if exists drizzle cascade; create schema public;`);
+    await runMigrations(db);
+    app = await buildApp({ db, enc: new Encryptor(Buffer.alloc(32, 4).toString("base64")), cookieSecure: false, logger: false });
+    const t = await createPairingToken(db, "setup");
+    const res = await app.inject({ method: "POST", url: "/api/pair/claim", payload: { token: t.token, displayName: "Me" } });
+    cookie = `oc_session=${res.cookies.find((c) => c.name === "oc_session")!.value}`;
+    const [u] = await db.select().from(users);
+    today = localDate(u!.timezone);
+    const userId = u!.id;
+
+    const [s1] = await db.insert(trainingSessions).values({ userId, date: addDays(today, -14), sport: "strength", title: "Legs", durationS: 3600 }).returning();
+    const [s2] = await db.insert(trainingSessions).values({ userId, date: today, sport: "strength", title: "Legs", durationS: 3000 }).returning();
+    await db.insert(trainingSessions).values({ userId, date: today, sport: "swimming", title: "Pool", durationS: 1800, distanceM: 2000 });
+    await db.insert(trainingSessions).values({ userId, date: today, sport: "yoga", durationS: 1200 });
+    await db.insert(strengthSets).values([
+      { userId, sessionId: s1!.id, exercise: "back squat", setIndex: 0, reps: 8, weightKg: 95 },
+      { userId, sessionId: s2!.id, exercise: "back squat", setIndex: 0, reps: 8, weightKg: 100 },
+      { userId, sessionId: s2!.id, exercise: "back squat", setIndex: 1, reps: 8, weightKg: 100 },
+      { userId, sessionId: s2!.id, exercise: "calf raise", setIndex: 2, reps: 15, weightKg: null },
+    ]);
+    const [p] = await db.insert(plans).values({ userId, name: "Week", startsOn: today }).returning();
+    await db.insert(plannedSessions).values({ userId, planId: p!.id, date: addDays(today, 1), sport: "swimming", title: "Swim test", details: { description: "400 m TT" } });
+    await db.insert(nutritionTargets).values({ userId, validFrom: addDays(today, -30), kcal: 2700, proteinG: 170, waterMl: 3000 });
+    await db.insert(meals).values({ userId, eatenAt: new Date(), date: today, name: "lunch", description: "beef and sweet potato", kcal: 650, proteinG: 42, carbsG: 55, fatG: 27 });
+    await db.insert(healthDays).values([
+      { userId, date: addDays(today, -1), hrvMs: 82, restingHr: 52, sleepS: 22500, weightKg: 83 },
+      { userId, date: today, hrvMs: 46, restingHr: 54, sleepS: 14340, raw: { readiness_note: "Poor – time to recharge" } },
+    ]);
+  });
+  afterAll(async () => {
+    await app?.close();
+    await db?.pool.end();
+  });
+
+  const get = (area: string) => app.inject({ url: `/api/dashboard/${area}`, headers: { cookie } }).then((r) => r.json());
+
+  it("training: this week, upcoming, weekly minutes by sport", async () => {
+    const d = await get("training");
+    expect(d.week.sessions).toBe(3);
+    expect(d.week.minutes).toBe(100);
+    expect(d.upcoming[0]).toMatchObject({ title: "Swim test", details: "400 m TT" });
+    expect(d.weeks).toHaveLength(8);
+    expect(d.weeks.at(-1).bySport).toEqual({ strength: 50, swimming: 30, yoga: 20 });
+    expect(d.recent[0].date).toBe(today);
+  });
+
+  it("strength: e1RM, best set, 4-week change and last session", async () => {
+    const d = await get("strength");
+    const squat = d.lifts.find((l: { exercise: string }) => l.exercise === "back squat");
+    expect(squat.e1rm).toBe(126.7);
+    expect(squat.best).toMatchObject({ weightKg: 100, reps: 8 });
+    expect(squat.history).toHaveLength(2);
+    expect(d.lastSession.exercises.map((e: { exercise: string }) => e.exercise)).toEqual(["back squat", "calf raise"]);
+  });
+
+  it("diet: today's totals against targets, 14 days of history", async () => {
+    const d = await get("diet");
+    expect(d.targets.kcal).toBe(2700);
+    expect(d.totals).toMatchObject({ kcal: 650, proteinG: 42 });
+    expect(d.days).toHaveLength(14);
+    expect(d.days.at(-1)).toMatchObject({ kcal: 650, logged: true });
+    expect(d.days[0].logged).toBe(false);
+  });
+
+  it("health: series, latest, 7-day averages and today's note", async () => {
+    const d = await get("health");
+    expect(d.series.hrv.map((p: { value: number }) => p.value)).toEqual([82, 46]);
+    expect(d.latest.restingHr.value).toBe(54);
+    expect(d.avg7.hrv).toBe(64);
+    expect(d.latest.weightKg.value).toBe(83);
+    expect(d.readinessNote).toBe("Poor – time to recharge");
+  });
+
+  it("needs sign-in", async () => {
+    expect((await app.inject({ url: "/api/dashboard/health" })).statusCode).toBe(401);
+  });
+});

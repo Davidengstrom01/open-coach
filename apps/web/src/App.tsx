@@ -2,6 +2,33 @@ import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNod
 import { api, errorText, type User } from "./api.ts";
 import { Chat } from "./Chat.tsx";
 import { ConnectAI, type AiStatus } from "./ConnectAI.tsx";
+import { Dashboard, type Area } from "./Dashboards.tsx";
+
+type View = "chat" | "settings" | Area;
+const VIEWS: View[] = ["chat", "settings", "training", "strength", "diet", "health"];
+
+/** In-app views live in the URL hash (#training), so the phone's back button and links work. */
+function useView() {
+  const read = (): View => {
+    const v = location.hash.slice(1) as View;
+    return VIEWS.includes(v) ? v : "chat";
+  };
+  const [view, setView] = useState<View>(read);
+  useEffect(() => {
+    const onChange = () => setView(read());
+    addEventListener("hashchange", onChange);
+    return () => removeEventListener("hashchange", onChange);
+  }, []);
+  const go = (v: View) => {
+    if (v === view) return;
+    // Going back to the chat from a view we opened: step back, so Back doesn't return to it.
+    if (v === "chat" && (history.state as { inApp?: boolean } | null)?.inApp) history.back();
+    else if (v === "chat") history.replaceState(null, "", location.pathname);
+    else history.pushState({ inApp: true }, "", `#${v}`);
+    setView(v);
+  };
+  return [view, go] as const;
+}
 
 type Boot = { kind: "loading" } | { kind: "welcome"; needsSetup: boolean } | { kind: "home"; user: User } | { kind: "offline" };
 
@@ -166,7 +193,8 @@ function Pair({ token, onDone }: { token: string; onDone: (u: User) => void }) {
 function Home({ user, onSignOut }: { user: User; onSignOut: () => void }) {
   const [ai, setAi] = useState<AiStatus | null>(null);
   const [changing, setChanging] = useState(false);
-  const [settings, setSettings] = useState(false);
+  const [view, go] = useView();
+  const [draft, setDraft] = useState<string | undefined>();
   useEffect(() => {
     api<AiStatus>("/api/ai/status").then(setAi);
   }, []);
@@ -183,12 +211,23 @@ function Home({ user, onSignOut }: { user: User; onSignOut: () => void }) {
       />
     );
 
-  if (!settings) return <Chat onSettings={() => setSettings(true)} />;
+  if (view === "chat") return <Chat onSettings={() => go("settings")} onOpen={go} draft={draft} />;
+  if (view !== "settings")
+    return (
+      <Dashboard
+        area={view}
+        onBack={() => go("chat")}
+        onAsk={(text) => {
+          setDraft(text);
+          go("chat");
+        }}
+      />
+    );
 
   const p = ai.provider!;
   return (
     <Page title="Settings">
-      <button className="secondary" onClick={() => setSettings(false)}>Back to the chat</button>
+      <button className="secondary" onClick={() => go("chat")}>Back to the chat</button>
       <div className="card">
         <h2>{user.displayName}</h2>
         <p>Reminders, goals and targets are changed by asking the coach in the chat.</p>

@@ -8,6 +8,7 @@ import { aiRoutes } from "./ai/routes.js";
 import { authRoutes } from "./auth/routes.js";
 import { runTurn as realRunTurn, type RunTurn } from "./coach/llm.js";
 import { chatRoutes } from "./coach/routes.js";
+import { dashboardRoutes } from "./dashboards/routes.js";
 import type { Encryptor } from "./lib/crypto.js";
 
 export interface AppOptions {
@@ -42,6 +43,7 @@ export async function buildApp(opts: AppOptions) {
   await authRoutes(app, { db: opts.db, cookieSecure: opts.cookieSecure ?? true });
   await aiRoutes(app, { db: opts.db, enc: opts.enc, listModels: opts.listModels ?? realListModels });
   await chatRoutes(app, { db: opts.db, enc: opts.enc, runTurn: opts.runTurn ?? realRunTurn });
+  await dashboardRoutes(app, { db: opts.db });
 
   return app;
 }

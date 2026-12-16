@@ -6,6 +6,7 @@ import { undoWrite } from "./audit.js";
 import { buildContext } from "./context.js";
 import { LlmError, type RunTurn } from "./llm.js";
 import { runTool } from "./tools.js";
+import { weekStart } from "../dashboards/routes.js";
 import { addDays, isValidTimeZone, localDate } from "./time.js";
 
 export interface ChatDeps {
@@ -161,14 +162,15 @@ export async function chatRoutes(app: FastifyInstance, deps: ChatDeps) {
     const { result } = await ctx.tools.find((t) => t.name === "get_day")!.run(ctx.tool, {});
     const day = result as { totals: { kcal: number; protein_g: number; water_ml: number }; targets: { kcal: number | null; protein_g: number | null; water_ml: number | null } | null };
     const today = localDate(u.timezone);
-    const weekStart = addDays(today, -6);
-    const week = await db.select().from(trainingSessions).where(and(eq(trainingSessions.userId, u.id), gte(trainingSessions.date, weekStart)));
+    // Same week as the dashboards: Monday to Sunday.
+    const week = await db.select().from(trainingSessions).where(and(eq(trainingSessions.userId, u.id), gte(trainingSessions.date, weekStart(today))));
     const [health] = await db.select().from(healthDays).where(eq(healthDays.userId, u.id)).orderBy(desc(healthDays.date)).limit(1);
     const [weight] = await db.select({ w: healthDays.weightKg, date: healthDays.date }).from(healthDays).where(and(eq(healthDays.userId, u.id), gte(healthDays.weightKg, 0))).orderBy(desc(healthDays.date)).limit(1);
     return {
       date: today,
       diet: { kcal: day.totals.kcal, kcalTarget: day.targets?.kcal ?? null, proteinG: Math.round(day.totals.protein_g), proteinTarget: day.targets?.protein_g ?? null, waterMl: day.totals.water_ml, waterTarget: day.targets?.water_ml ?? null },
       training: { sessions7d: week.length, minutes7d: Math.round(week.reduce((a, s) => a + (s.durationS ?? 0), 0) / 60) },
+      strength: { sessions7d: week.filter((s) => s.sport === "strength").length, lastDate: week.filter((s) => s.sport === "strength").map((s) => s.date).sort().at(-1) ?? null },
       health: { weightKg: weight?.w ?? null, restingHr: health?.restingHr ?? null, hrvMs: health?.hrvMs ?? null, sleepH: health?.sleepS ? Math.round((health.sleepS / 3600) * 10) / 10 : null },
     };
   });

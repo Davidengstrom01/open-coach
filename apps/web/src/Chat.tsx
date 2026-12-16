@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { api, ApiError, errorText } from "./api.ts";
+import type { Area } from "./Dashboards.tsx";
 
 interface Msg {
   id: number;
@@ -14,6 +15,7 @@ interface Msg {
 interface Today {
   diet: { kcal: number; kcalTarget: number | null; proteinG: number; proteinTarget: number | null; waterMl: number; waterTarget: number | null };
   training: { sessions7d: number; minutes7d: number };
+  strength: { sessions7d: number; lastDate: string | null };
   health: { weightKg: number | null; restingHr: number | null; hrvMs: number | null; sleepH: number | null };
 }
 
@@ -22,18 +24,26 @@ const time = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-di
 const day = (iso: string) => new Date(iso).toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" });
 const pct = (v: number, t: number | null) => (t ? `${Math.min(100, Math.round((v / t) * 100))}%` : "0%");
 
-function Tiles({ today }: { today: Today | null }) {
+function Tiles({ today, onOpen }: { today: Today | null; onOpen: (a: Area) => void }) {
   const t = today;
-  const tiles = [
-    { name: "Training", value: t ? `${t.training.sessions7d} ${t.training.sessions7d === 1 ? "session" : "sessions"}` : "–", note: t ? `${t.training.minutes7d} min this week` : "", bar: null },
+  const tiles: { area: Area; name: string; value: string; note: string; bar: string | null }[] = [
+    { area: "training", name: "This week", value: t ? `${t.training.sessions7d} ${t.training.sessions7d === 1 ? "session" : "sessions"}` : "–", note: t ? `${t.training.minutes7d} min` : "", bar: null },
     {
+      area: "strength",
+      name: "Strength",
+      value: t ? `${t.strength.sessions7d} this week` : "–",
+      note: t?.strength.lastDate ? `last ${new Date(`${t.strength.lastDate}T12:00:00`).toLocaleDateString([], { weekday: "short", day: "numeric" })}` : "",
+      bar: null,
+    },
+    {
+      area: "diet",
       name: "Diet",
       value: t ? `${t.diet.kcal.toLocaleString()} kcal` : "–",
-      note: t?.diet.kcalTarget ? `of ${t.diet.kcalTarget.toLocaleString()} · ${t.diet.proteinG} g protein` : t ? `${t.diet.proteinG} g protein` : "",
+      note: t ? `${t.diet.proteinG} g protein · ${(t.diet.waterMl / 1000).toFixed(1)} L` : "",
       bar: t ? pct(t.diet.kcal, t.diet.kcalTarget) : null,
     },
-    { name: "Water", value: t ? `${(t.diet.waterMl / 1000).toFixed(1)} L` : "–", note: t?.diet.waterTarget ? `of ${(t.diet.waterTarget / 1000).toFixed(1)} L` : "", bar: t ? pct(t.diet.waterMl, t.diet.waterTarget) : null },
     {
+      area: "health",
       name: "Health",
       value: t?.health.weightKg ? `${t.health.weightKg} kg` : t?.health.restingHr ? `RHR ${t.health.restingHr}` : "–",
       note: [t?.health.sleepH && `${t.health.sleepH} h sleep`, t?.health.hrvMs && `HRV ${t.health.hrvMs}`].filter(Boolean).join(" · "),
@@ -43,7 +53,7 @@ function Tiles({ today }: { today: Today | null }) {
   return (
     <div className="tiles" aria-label="Today">
       {tiles.map((x) => (
-        <div key={x.name} className="tile">
+        <button key={x.name} className="tile" onClick={() => onOpen(x.area)}>
           <span className="tile-name">{x.name}</span>
           <span className="tile-value">{x.value}</span>
           {x.bar !== null && (
@@ -52,13 +62,13 @@ function Tiles({ today }: { today: Today | null }) {
             </div>
           )}
           <span className="tile-note">{x.note}</span>
-        </div>
+        </button>
       ))}
     </div>
   );
 }
 
-export function Chat({ onSettings }: { onSettings: () => void }) {
+export function Chat({ onSettings, onOpen, draft }: { onSettings: () => void; onOpen: (a: Area) => void; draft?: string }) {
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [hasMore, setHasMore] = useState(false);
   const [loaded, setLoaded] = useState(false);
@@ -67,6 +77,18 @@ export function Chat({ onSettings }: { onSettings: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [today, setToday] = useState<Today | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    if (!draft) return;
+    setText(draft);
+    requestAnimationFrame(() => {
+      const el = inputRef.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(draft.length, draft.length);
+    });
+  }, [draft]);
   const stick = useRef(true);
 
   const loadToday = useCallback(() => {
@@ -154,7 +176,7 @@ export function Chat({ onSettings }: { onSettings: () => void }) {
           </svg>
         </button>
       </header>
-      <Tiles today={today} />
+      <Tiles today={today} onOpen={onOpen} />
 
       <div
         className="messages"
@@ -226,6 +248,7 @@ export function Chat({ onSettings }: { onSettings: () => void }) {
           Message the coach
         </label>
         <textarea
+          ref={inputRef}
           id="msg"
           rows={1}
           value={text}
