@@ -86,15 +86,52 @@ interface TrainingData {
   goals: { id: string; title: string; deadline: string | null; tests: string[]; metrics: string[]; results: GoalResult[] }[];
   loadWeeks: { start: string; load: number; km: number }[];
   week: { sessions: number; minutes: number; plannedLeft: number; days: { date: string; done: { sport: string; title: string | null }[]; planned: { sport: string | null; title: string; status: string }[] }[] };
-  upcoming: { id: string; date: string; sport: string | null; title: string; purpose: string | null; status: string; details: string | null; reason: string | null }[];
+  upcoming: { id: string; date: string; sport: string | null; title: string; purpose: string | null; status: string; details: string | null; reason: string | null; watch: { status: "ready" | "sent"; name: string; minutes: number; warnings: string[] } | null }[];
   weeks: { start: string; bySport: Record<string, number>; total: number }[];
   sports: string[];
   recent: { id: string; date: string; sport: string; title: string | null; minutes: number | null; km: number | null; avgHr: number | null; rpe: number | null; load: number | null }[];
   tests: { name: string; latest: { date: string; value: number; unit: string }; history: { date: string; value: number }[] }[];
 }
 
+function WatchButton({ id, watch, onDone }: { id: string; watch: NonNullable<TrainingData["upcoming"][number]["watch"]>; onDone: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const run = async (fn: () => Promise<unknown>) => {
+    setBusy(true);
+    setMsg(null);
+    try {
+      await fn();
+      onDone();
+    } catch (e) {
+      setMsg(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="watch-row">
+      <span className="muted small">
+        Watch workout: {watch.name}
+        {watch.minutes ? ` · ~${watch.minutes} min` : ""}
+        {watch.warnings.length ? ` · ${watch.warnings.join(", ")}` : ""}
+      </span>
+      {watch.status === "sent" ? (
+        <span className="row">
+          <span className="small on-watch">On your watch</span>
+          <button className="link" disabled={busy} onClick={() => void run(() => api(`/api/garmin/workouts/${id}`, undefined, "DELETE"))}>Remove</button>
+        </span>
+      ) : (
+        <button className="secondary small-btn" disabled={busy} onClick={() => void run(() => api(`/api/garmin/workouts/${id}/send`, {}))}>
+          {busy ? "Sending…" : "Send to watch"}
+        </button>
+      )}
+      {msg && <span className="error small">{msg}</span>}
+    </div>
+  );
+}
+
 function Training() {
-  const { data: d, error } = useData<TrainingData>("training");
+  const { data: d, error, reload } = useData<TrainingData>("training");
   const [open, setOpen] = useState<string | null>(null);
   return (
     <Loading error={error} ready={!!d}>
@@ -173,6 +210,7 @@ function Training() {
                       </span>
                     </button>
                     {open === p.id && p.details && <p className="details">{p.details}</p>}
+                    {p.watch && <WatchButton id={p.id} watch={p.watch} onDone={reload} />}
                   </li>
                 ))}
               </ul>

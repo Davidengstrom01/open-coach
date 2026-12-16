@@ -1,6 +1,6 @@
 import { and, desc, eq, gt, gte, inArray, lt } from "drizzle-orm";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { auditLog, healthDays, messages, trainingSessions, users, type Db } from "@open-coach/db";
+import { auditLog, healthDays, messages, plannedSessions, trainingSessions, users, type Db } from "@open-coach/db";
 import type { Encryptor } from "../lib/crypto.js";
 import { undoWrite } from "./audit.js";
 import { buildContext } from "./context.js";
@@ -22,15 +22,22 @@ export interface ChatMessage {
   at: string;
   auditId?: string;
   undone?: boolean;
+  /** A button on a receipt: send a prepared workout to the watch. */
+  action?: { type: "send_workout"; plannedSessionId: string; sent: boolean };
   /** Set on messages the coach sent on its own: morning plan, evening follow-up, reminder. */
   kind?: "followup_am" | "followup_pm" | "reminder";
 }
 
 
-function toChat(m: MessageRow, undone: Set<string>): ChatMessage | null {
+function toChat(m: MessageRow, undone: Set<string>, sent: Map<string, boolean> = new Map()): ChatMessage | null {
   if (m.role === "tool") {
     if (!m.receipt) return null;
-    return { id: m.id, role: "receipt", text: m.receipt, at: m.createdAt.toISOString(), ...(m.toolCallId && { auditId: m.toolCallId, undone: undone.has(m.toolCallId) }) };
+    const out: ChatMessage = { id: m.id, role: "receipt", text: m.receipt, at: m.createdAt.toISOString(), ...(m.toolCallId && { auditId: m.toolCallId, undone: undone.has(m.toolCallId) }) };
+    if (m.toolName === "prepare_watch_workout") {
+      const id = (JSON.parse(m.content || "{}") as { planned_session_id?: string }).planned_session_id;
+      if (id) out.action = { type: "send_workout", plannedSessionId: id, sent: sent.get(id) ?? false };
+    }
+    return out;
   }
   if (m.role === "event" || !m.content) return null;
   const proactive = m.kind === "followup_am" || m.kind === "followup_pm" || m.kind === "reminder";
@@ -42,6 +49,19 @@ async function undoneSet(db: Db, rows: MessageRow[]) {
   if (!ids.length) return new Set<string>();
   const done = await db.select({ id: auditLog.id, undoneAt: auditLog.undoneAt }).from(auditLog).where(inArray(auditLog.id, ids));
   return new Set(done.filter((d) => d.undoneAt).map((d) => d.id));
+}
+
+/** Whether each prepared workout in these messages has been sent to the watch. */
+async function sentSet(db: Db, userId: string, rows: MessageRow[]) {
+  const ids = rows
+    .filter((r) => r.toolName === "prepare_watch_workout")
+    .map((r) => (JSON.parse(r.content || "{}") as { planned_session_id?: string }).planned_session_id)
+    .filter((x): x is string => !!x);
+  const out = new Map<string, boolean>();
+  if (!ids.length) return out;
+  const ps = await db.select({ id: plannedSessions.id, details: plannedSessions.details }).from(plannedSessions).where(and(eq(plannedSessions.userId, userId), inArray(plannedSessions.id, ids)));
+  for (const p of ps) out.set(p.id, (p.details as { watch?: { status?: string } } | null)?.watch?.status === "sent");
+  return out;
 }
 
 export async function chatRoutes(app: FastifyInstance, deps: ChatDeps) {
@@ -65,8 +85,9 @@ export async function chatRoutes(app: FastifyInstance, deps: ChatDeps) {
         .orderBy(desc(messages.id))
         .limit(limit);
       const undone = await undoneSet(db, rows);
+      const sent = await sentSet(db, req.user!.id, rows);
       return {
-        messages: rows.reverse().map((r) => toChat(r, undone)).filter(Boolean),
+        messages: rows.reverse().map((r) => toChat(r, undone, sent)).filter(Boolean),
         hasMore: rows.length === limit,
       };
     },

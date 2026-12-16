@@ -6,6 +6,8 @@ import { createPairingToken } from "../src/auth/pairing.js";
 import { localDate } from "../src/coach/time.js";
 import { GarminBridgeError, type GarminActivity, type GarminBridge, type GarminDay } from "../src/garmin/bridge.js";
 import { runGarminSync, sportOf } from "../src/garmin/sync.js";
+import { runTool } from "../src/coach/tools.js";
+import { buildContext } from "../src/coach/context.js";
 import { Encryptor } from "../src/lib/crypto.js";
 
 describe("Garmin sport names", () => {
@@ -43,7 +45,20 @@ describe.skipIf(!url)("Garmin connect and sync (needs TEST_DATABASE_URL)", () =>
       return { days: dayData, tokens: `{"t":${++tokenGen}}` };
     },
     activities: async () => ({ activities: acts, tokens: `{"t":${tokenGen}}` }),
+    previewWorkout: async (spec) => {
+      if (spec.steps.some((x) => x.exercise === "zzz")) throw new GarminBridgeError("unknown_exercise", 400);
+      return { warnings: spec.steps.some((x) => x.exercise === "copenhagen plank") ? ["copenhagen plank → Side Plank"] : [], estimated_s: 2520 };
+    },
+    sendWorkout: async (_t, spec, date) => {
+      sentLog.push(`send ${spec.name} ${date}`);
+      return { workout_id: `w${sentLog.length}`, scheduled_id: "s1", warnings: [], estimated_s: 2520, tokens: `{"t":${tokenGen}}` };
+    },
+    deleteWorkout: async (_t, id) => {
+      sentLog.push(`delete ${id}`);
+      return { deleted: true, tokens: `{"t":${tokenGen}}` };
+    },
   };
+  const sentLog: string[] = [];
 
   beforeAll(async () => {
     if (!/test/i.test(new URL(url!).pathname)) throw new Error("TEST_DATABASE_URL must name a *test* database");
@@ -127,8 +142,56 @@ describe.skipIf(!url)("Garmin connect and sync (needs TEST_DATABASE_URL)", () =>
     failAuth = false;
   });
 
+  it("prepares a workout for the watch, and only sends it on the user's tap", async () => {
+    const [p] = await db.insert(plannedSessions).values({ userId, date: today, sport: "running", title: "Intervals 6x3 min" }).returning();
+    const ctx = (await buildContext(db, userId)).tool;
+    const spec = {
+      planned_session_id: p!.id,
+      name: "Intervals 6x3 min",
+      sport: "running",
+      steps: [{ kind: "warmup", time_s: 600 }, { repeat: 6, steps: [{ kind: "interval", time_s: 180, pace_per_km: ["4:40", "4:50"] }, { kind: "recovery", time_s: 90 }] }, { kind: "cooldown", time_s: 300 }],
+    };
+    const out = await runTool(ctx, "prepare_watch_workout", spec);
+    expect(out.receipt).toBe(`Ready for your watch · Intervals 6x3 min · ${today} · ~42 min`);
+    expect(sentLog).toEqual([]); // nothing sent yet
+    await db.insert(messages).values({ userId, role: "tool", kind: "receipt", toolName: "prepare_watch_workout", receipt: out.receipt, content: JSON.stringify(out.result) });
+
+    let chat = (await app.inject({ url: "/api/chat/messages", headers: { cookie } })).json().messages;
+    expect(chat.at(-1).action).toEqual({ type: "send_workout", plannedSessionId: p!.id, sent: false });
+
+    const send = await post(`/api/garmin/workouts/${p!.id}/send`, {});
+    expect(send.json()).toMatchObject({ sent: true, workoutId: "w1" });
+    expect(sentLog).toEqual([`send Intervals 6x3 min ${today}`]);
+    chat = (await app.inject({ url: "/api/chat/messages", headers: { cookie } })).json().messages;
+    expect(chat.find((m: { action?: { sent: boolean } }) => m.action)!.action.sent).toBe(true);
+    expect(chat.at(-1).text).toBe(`Sent to your watch · Intervals 6x3 min · ${today}`);
+    expect((await db.select().from(plannedSessions).where(eq(plannedSessions.id, p!.id)))[0]!.garminWorkoutId).toBe("w1");
+
+    // sending again replaces the copy on Garmin rather than adding a second one
+    await post(`/api/garmin/workouts/${p!.id}/send`, {});
+    expect(sentLog.slice(1)).toEqual(["delete w1", `send Intervals 6x3 min ${today}`]);
+
+    await app.inject({ method: "DELETE", url: `/api/garmin/workouts/${p!.id}`, headers: { cookie } });
+    expect(sentLog.at(-1)).toBe("delete w3");
+    const d = (await app.inject({ url: "/api/dashboard/training", headers: { cookie } })).json();
+    expect(d.upcoming.find((u: { id: string }) => u.id === p!.id).watch).toMatchObject({ status: "ready", minutes: 42 });
+  });
+
+  it("reports renamed and unknown exercises", async () => {
+    const [p] = await db.insert(plannedSessions).values({ userId, date: today, sport: "strength", title: "Upper" }).returning();
+    const ctx = (await buildContext(db, userId)).tool;
+    const ok = await runTool(ctx, "prepare_watch_workout", { planned_session_id: p!.id, name: "Upper", sport: "strength", steps: [{ exercise: "copenhagen plank", sets: 3, time_s: 20 }] });
+    expect((ok.result as { renamed_exercises: string[] }).renamed_exercises).toEqual(["copenhagen plank → Side Plank"]);
+    const bad = await runTool(ctx, "prepare_watch_workout", { planned_session_id: p!.id, name: "Upper", sport: "strength", steps: [{ exercise: "zzz", sets: 3, reps: 5 }] });
+    expect(bad.isError).toBe(true);
+  });
+
   it("disconnects", async () => {
     await app.inject({ method: "DELETE", url: "/api/garmin", headers: { cookie } });
     expect((await app.inject({ url: "/api/garmin/status", headers: { cookie } })).json()).toEqual({ connected: false, mfaPending: false });
+    const ctx = (await buildContext(db, userId)).tool;
+    const [p] = await db.select().from(plannedSessions);
+    const out = await runTool(ctx, "prepare_watch_workout", { planned_session_id: p!.id, name: "X", sport: "running", steps: [{ time_s: 60 }] });
+    expect((out.result as { error: string }).error).toMatch(/isn't connected/);
   });
 });

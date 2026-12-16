@@ -4,6 +4,8 @@ import { garminAccounts, type Db } from "@open-coach/db";
 import type { Encryptor } from "../lib/crypto.js";
 import { GarminBridgeError, type GarminBridge } from "./bridge.js";
 import { isSyncing, runGarminSync } from "./sync.js";
+import { removeWatchWorkout, sendWatchWorkout } from "./workouts.js";
+import { messages } from "@open-coach/db";
 
 /** A login waiting for its MFA code. Kept in memory only, for 10 minutes. */
 const pendingMfa = new Map<string, { state: unknown; expires: number }>();
@@ -15,7 +17,7 @@ export async function garminRoutes(app: FastifyInstance, deps: { db: Db; enc: En
   };
   const fail = (reply: FastifyReply, err: unknown) => {
     const code = err instanceof GarminBridgeError ? err.code : "garmin_error";
-    const status = code === "auth" ? 401 : code === "rate_limited" ? 429 : code === "missing_credentials" || code === "missing_code" ? 400 : 502;
+    const status = code === "auth" ? 401 : code === "rate_limited" ? 429 : ["missing_credentials", "missing_code", "not_prepared", "no_such_session", "unknown_exercise", "not_connected"].includes(code) ? 400 : 502;
     return reply.code(status).send({ error: `garmin_${code}` });
   };
 
@@ -91,6 +93,34 @@ export async function garminRoutes(app: FastifyInstance, deps: { db: Db; enc: En
       return fail(reply, err);
     }
   });
+
+  /** The user's tap: send a prepared workout to Garmin (and so the watch). */
+  app.post<{ Params: { id: string } }>(
+    "/api/garmin/workouts/:id/send",
+    { preHandler: requireUser, config: { rateLimit: { max: 20, timeWindow: "15 minutes" } }, schema: { params: { type: "object", properties: { id: { type: "string", format: "uuid" } } } } },
+    async (req, reply) => {
+      try {
+        const { session, watch } = await sendWatchWorkout({ db, enc, bridge }, req.user!.id, req.params.id);
+        await db.insert(messages).values({ userId: req.user!.id, role: "tool", kind: "receipt", toolName: "garmin_workout", receipt: `Sent to your watch · ${watch.spec.name} · ${session.date}`, content: JSON.stringify({ plannedSessionId: session.id }) });
+        return { sent: true, workoutId: watch.workout_id, warnings: watch.warnings };
+      } catch (err) {
+        return fail(reply, err);
+      }
+    },
+  );
+
+  app.delete<{ Params: { id: string } }>(
+    "/api/garmin/workouts/:id",
+    { preHandler: requireUser, schema: { params: { type: "object", properties: { id: { type: "string", format: "uuid" } } } } },
+    async (req, reply) => {
+      try {
+        await removeWatchWorkout({ db, enc, bridge }, req.user!.id, req.params.id);
+        return { removed: true };
+      } catch (err) {
+        return fail(reply, err);
+      }
+    },
+  );
 
   app.delete("/api/garmin", { preHandler: requireUser }, async (req) => {
     await db.delete(garminAccounts).where(eq(garminAccounts.userId, req.user!.id));

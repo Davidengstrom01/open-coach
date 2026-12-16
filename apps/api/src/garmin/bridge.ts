@@ -57,7 +57,40 @@ export class GarminBridgeError extends Error {
   }
 }
 
+/** A workout in plain terms; the bridge turns it into Garmin's format. */
+export interface WorkoutStep {
+  kind?: "warmup" | "interval" | "recovery" | "rest" | "cooldown" | "other";
+  time_s?: number;
+  distance_m?: number;
+  pace_per_km?: string[];
+  pace_per_100m?: string[];
+  hr_zone?: number;
+  hr_bpm?: number[];
+  power_w?: number[];
+  note?: string;
+  // strength
+  exercise?: string;
+  sets?: number;
+  reps?: number;
+  weight_kg?: number;
+  rest_s?: number;
+  // repeat group
+  repeat?: number;
+  steps?: WorkoutStep[];
+}
+
+export interface WorkoutSpec {
+  name: string;
+  sport: "running" | "cycling" | "swimming" | "strength" | "cardio" | "hiit" | "mobility" | "yoga";
+  description?: string;
+  pool_length_m?: number;
+  steps: WorkoutStep[];
+}
+
 export interface GarminBridge {
+  previewWorkout(spec: WorkoutSpec): Promise<{ warnings: string[]; estimated_s: number }>;
+  sendWorkout(tokens: string, spec: WorkoutSpec, date: string | null): Promise<{ workout_id: string; scheduled_id: string | null; warnings: string[]; estimated_s: number; tokens: string }>;
+  deleteWorkout(tokens: string, workoutId: string): Promise<{ deleted: boolean; tokens: string }>;
   login(email: string, password: string): Promise<{ mfa: true; state: unknown } | { tokens: string; name: string | null }>;
   loginMfa(state: unknown, code: string): Promise<{ tokens: string; name: string | null }>;
   days(tokens: string, dates: string[]): Promise<{ days: GarminDay[]; tokens: string }>;
@@ -98,5 +131,14 @@ export class HttpGarminBridge implements GarminBridge {
   }
   activities(tokens: string, start: string, end: string) {
     return this.post<{ activities: GarminActivity[]; tokens: string }>("/activities", { tokens, start, end }, 300_000);
+  }
+  previewWorkout(spec: WorkoutSpec) {
+    return this.post<{ warnings: string[]; estimated_s: number }>("/workout/preview", { workout: spec }, 30_000);
+  }
+  sendWorkout(tokens: string, spec: WorkoutSpec, date: string | null) {
+    return this.post<{ workout_id: string; scheduled_id: string | null; warnings: string[]; estimated_s: number; tokens: string }>("/workout/send", { tokens, workout: spec, date }, 120_000);
+  }
+  deleteWorkout(tokens: string, workoutId: string) {
+    return this.post<{ deleted: boolean; tokens: string }>("/workout/delete", { tokens, workout_id: workoutId }, 60_000);
   }
 }

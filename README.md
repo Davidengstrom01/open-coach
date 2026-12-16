@@ -65,6 +65,12 @@ stress, readiness, weight and workouts sync every 30 minutes (05:00–midnight) 
 morning plan. Workouts you already logged by hand are matched rather than duplicated, and a planned
 session is marked done when its workout arrives.
 
+**Workouts to the watch:** the coach can turn a planned session into a structured Garmin workout
+(intervals with pace or heart-rate targets, swim sets, strength exercises with sets, reps and weight).
+Nothing is sent until you tap **Send to watch** (in the chat or on the Training dashboard); it is then
+scheduled in your Garmin calendar on that day and syncs to the watch. Exercise names are matched to
+Garmin's catalogue, and any substitution (e.g. "copenhagen plank → Side Plank") is shown.
+
 Garmin has no official API for personal use. The sync runs in a small internal Python service
 (`apps/garmin`, the unofficial [garminconnect](https://github.com/cyberjunky/python-garminconnect)
 library) that only the app can reach. It can stop working when Garmin changes its sign-in; updating

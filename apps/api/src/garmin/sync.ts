@@ -193,3 +193,8 @@ export function runGarminSync(userId: string, opts: SyncOptions = {}): Promise<S
   running.set(userId, p);
   return p;
 }
+
+export function garminDeps() {
+  if (!deps) throw new GarminBridgeError("not_configured");
+  return deps;
+}

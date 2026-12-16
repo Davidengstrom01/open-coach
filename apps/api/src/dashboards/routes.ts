@@ -29,6 +29,12 @@ export function e1rm(weightKg: number, reps: number): number | null {
 
 const num = (v: unknown) => (v == null ? null : Number(v));
 
+/** What the dashboard needs to show "Send to watch" / "On your watch". */
+function watchSummary(details: unknown) {
+  const w = (details as { watch?: { status: string; spec: { name: string }; estimated_s: number; warnings: string[] } } | null)?.watch;
+  return w ? { status: w.status, name: w.spec.name, minutes: Math.round(w.estimated_s / 60), warnings: w.warnings } : null;
+}
+
 export async function dashboardRoutes(app: FastifyInstance, deps: { db: Db }) {
   const { db } = deps;
   const requireUser = async (req: FastifyRequest, reply: FastifyReply) => {
@@ -99,7 +105,7 @@ export async function dashboardRoutes(app: FastifyInstance, deps: { db: Db }) {
       goals: activeGoals.map((g) => ({ id: g.id, title: g.title, deadline: g.deadline, tests: (g.tests as string[]) ?? [], metrics: (g.metrics as string[]) ?? [], results: goalTests(g) })),
       loadWeeks,
       week: { sessions: thisWeek.length, minutes: Math.round(thisWeek.reduce((a, s) => a + (s.durationS ?? 0), 0) / 60), plannedLeft: planned.filter((p) => p.date >= t && p.date <= addDays(monday, 6) && p.status === "planned" && p.sport !== "rest").length, days },
-      upcoming: planned.filter((p) => p.date >= t).map((p) => ({ id: p.id, date: p.date, sport: p.sport, title: p.title, purpose: p.purpose, status: p.status, details: (p.details as { description?: string })?.description ?? null, reason: (p.details as { change_reason?: string })?.change_reason ?? null })),
+      upcoming: planned.filter((p) => p.date >= t).map((p) => ({ id: p.id, date: p.date, sport: p.sport, title: p.title, purpose: p.purpose, status: p.status, details: (p.details as { description?: string })?.description ?? null, reason: (p.details as { change_reason?: string })?.change_reason ?? null, watch: watchSummary(p.details) })),
       weeks,
       sports,
       recent: sessions.slice(0, 12).map((s) => ({

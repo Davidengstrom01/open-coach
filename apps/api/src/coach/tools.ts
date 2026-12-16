@@ -18,7 +18,9 @@ import {
   type Db,
 } from "@open-coach/db";
 import { recordBatch, recordWrite } from "./audit.js";
-import { runGarminSync } from "../garmin/sync.js";
+import { garminDeps, runGarminSync } from "../garmin/sync.js";
+import { prepareWatchWorkout } from "../garmin/workouts.js";
+import { garminAccounts } from "@open-coach/db";
 import { addDays } from "./time.js";
 
 export interface ToolContext {
@@ -693,6 +695,68 @@ export const TOOLS: ToolDef[] = [
         return { result: { synced: true, days: r.days, new_workouts: r.newSessions, matched_existing: r.matched } };
       } catch (e) {
         return { result: { error: `Garmin sync failed: ${(e as Error).message}` } };
+      }
+    },
+  },
+  {
+    name: "prepare_watch_workout",
+    description:
+      "Turn a planned session into a structured Garmin workout for the user's watch: steps with durations or distances and pace, heart-rate or power targets; strength as exercises with sets, reps and weight. " +
+      "It is only prepared: the user gets a 'Send to watch' button and nothing reaches the watch until they tap it. Use plain gym names for exercises ('back squat', 'pull-ups'); " +
+      "the result lists any exercise Garmin calls something else. Swim sets use distance_m and pace_per_100m; runs pace_per_km ('4:50') or hr_zone (1-5).",
+    input_schema: {
+      type: "object",
+      required: ["planned_session_id", "name", "sport", "steps"],
+      properties: {
+        planned_session_id: str("The planned session this workout is for"),
+        name: str("Short workout name shown on the watch", { maxLength: 60 }),
+        sport: { type: "string", enum: ["running", "cycling", "swimming", "strength", "cardio", "hiit", "mobility", "yoga"] },
+        description: str("Optional notes shown in Garmin Connect"),
+        pool_length_m: num("Pool length for swims (default 25)", { minimum: 10, maximum: 100 }),
+        steps: {
+          type: "array",
+          minItems: 1,
+          maxItems: 40,
+          items: {
+            type: "object",
+            properties: {
+              kind: { type: "string", enum: ["warmup", "interval", "recovery", "rest", "cooldown", "other"] },
+              time_s: num("Duration in seconds", { minimum: 1, maximum: 36000 }),
+              distance_m: num("Distance in metres", { minimum: 1, maximum: 100000 }),
+              pace_per_km: { type: "array", items: { type: "string", pattern: "^\\d{1,2}:\\d{2}$" }, minItems: 1, maxItems: 2, description: "Running pace range, fast to slow, e.g. ['4:40','4:50']" },
+              pace_per_100m: { type: "array", items: { type: "string", pattern: "^\\d{1,2}:\\d{2}$" }, minItems: 1, maxItems: 2, description: "Swim pace range per 100 m" },
+              hr_zone: { type: "integer", minimum: 1, maximum: 5 },
+              hr_bpm: { type: "array", items: { type: "number" }, minItems: 2, maxItems: 2 },
+              power_w: { type: "array", items: { type: "number" }, minItems: 2, maxItems: 2 },
+              note: str("Short note for the step", { maxLength: 100 }),
+              exercise: str("Strength: plain exercise name"),
+              sets: { type: "integer", minimum: 1, maximum: 20 },
+              reps: { type: "integer", minimum: 1, maximum: 100 },
+              weight_kg: num("Strength: load in kg", { minimum: 0, maximum: 500 }),
+              rest_s: num("Strength: rest between sets in seconds", { minimum: 0, maximum: 900 }),
+              repeat: { type: "integer", minimum: 2, maximum: 50, description: "Make this a repeat group of `steps`" },
+              steps: { type: "array", maxItems: 10, items: { type: "object" }, description: "Steps inside a repeat (same fields, no nested repeats)" },
+            },
+            additionalProperties: false,
+          },
+        },
+      },
+      additionalProperties: false,
+    },
+    run: async (ctx, i) => {
+      const [acct] = await ctx.db.select({ u: garminAccounts.userId }).from(garminAccounts).where(eq(garminAccounts.userId, ctx.userId));
+      if (!acct) return { result: { error: "Garmin isn't connected; the user can connect it in Settings." } };
+      const { planned_session_id, ...spec } = i;
+      try {
+        const { session, watch } = await prepareWatchWorkout(garminDeps(), ctx.userId, planned_session_id, spec);
+        const min = Math.round(watch.estimated_s / 60);
+        return {
+          result: { prepared: true, planned_session_id, estimated_min: min, renamed_exercises: watch.warnings, note: "The user taps 'Send to watch' to send it." },
+          receipt: parts(`Ready for your watch · ${spec.name}`, session.date, min > 0 && `~${min} min`),
+        };
+      } catch (e) {
+        const code = (e as { code?: string }).code ?? (e as Error).message;
+        return { result: { error: code === "unknown_exercise" ? "Garmin has no exercise by one of those names; use a more common name." : `Couldn't prepare it: ${code}` } };
       }
     },
   },

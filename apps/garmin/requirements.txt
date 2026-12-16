@@ -1,2 +1,4 @@
 garminconnect==0.3.22
 curl_cffi==0.17.1
+# Needed by garminconnect.workout (typed workouts for the watch).
+pydantic==2.14.4

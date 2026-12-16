@@ -158,3 +158,6 @@ button.link { height: auto; padding: 4px 6px; background: transparent; color: va
 .weight-entry { flex-direction: row; flex-wrap: wrap; align-items: flex-end; gap: 10px; }
 .weight-entry label { flex: 1; min-width: 140px; }
 .weight-entry p { flex-basis: 100%; }
+.watch-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; margin: -2px 0 10px 20px; }
+.small-btn { height: 36px; font-size: 13px; padding: 0 12px; }
+.on-watch { color: var(--accent); font-weight: 600; }

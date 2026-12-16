@@ -51,6 +51,9 @@ const messages: Record<string, string> = {
   garmin_bridge_unreachable: "The Garmin service on your server isn't running. Run the installer again.",
   garmin_mfa_expired: "That code request expired. Sign in again.",
   garmin_not_connected: "Garmin isn't connected.",
+  garmin_not_prepared: "Ask the coach to prepare this workout for your watch first.",
+  garmin_unknown_exercise: "Garmin doesn't know one of the exercises. Ask the coach to rename it.",
+  garmin_upload_failed: "Garmin didn't accept the workout. Ask the coach to simplify it and try again.",
 };
 
 export function errorText(e: unknown): string {

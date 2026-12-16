@@ -11,6 +11,7 @@ interface Msg {
   undone?: boolean;
   pending?: boolean;
   kind?: "followup_am" | "followup_pm" | "reminder";
+  action?: { type: "send_workout"; plannedSessionId: string; sent: boolean };
 }
 
 const KIND_LABEL = { followup_am: "Morning plan", followup_pm: "Evening follow-up", reminder: "Reminder" } as const;
@@ -178,6 +179,23 @@ export function Chat({ onSettings, onOpen, draft }: { onSettings: () => void; on
     }
   };
 
+  const [sending2, setSending2] = useState<string | null>(null);
+  const sendWorkout = async (m: Msg) => {
+    if (!m.action) return;
+    setSending2(m.action.plannedSessionId);
+    setError(null);
+    try {
+      await api(`/api/garmin/workouts/${m.action.plannedSessionId}/send`, {});
+      setMsgs((all) => all.map((x) => (x.action?.plannedSessionId === m.action!.plannedSessionId ? { ...x, action: { ...x.action!, sent: true } } : x)));
+      const r = await api<{ messages: Msg[] }>(`/api/chat/messages?after=${lastId.current}`);
+      setMsgs((all) => [...all, ...r.messages.filter((x) => !all.some((y) => y.id === x.id))]);
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setSending2(null);
+    }
+  };
+
   const undo = async (m: Msg) => {
     try {
       await api("/api/chat/undo", { auditId: m.auditId });
@@ -247,6 +265,14 @@ export function Chat({ onSettings, onOpen, draft }: { onSettings: () => void; on
                     </button>
                   )}
                   {m.undone && <span className="undone-label">Undone</span>}
+                  {m.action?.type === "send_workout" &&
+                    (m.action.sent ? (
+                      <span className="undone-label">On your watch</span>
+                    ) : (
+                      <button className="link" disabled={sending2 === m.action.plannedSessionId} onClick={() => void sendWorkout(m)}>
+                        {sending2 === m.action.plannedSessionId ? "Sending…" : "Send to watch"}
+                      </button>
+                    ))}
                 </div>
               </div>
             );

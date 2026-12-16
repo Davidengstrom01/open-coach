@@ -13,12 +13,15 @@ from __future__ import annotations
 
 import hmac
 import json
+import re
 import logging
 import os
 from datetime import date, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
+from garminconnect import exercises as gx
+from garminconnect import workout as gw
 from garminconnect import (
     Garmin,
     GarminConnectAuthenticationError,
@@ -243,7 +246,279 @@ def activities(body: dict) -> dict:
     return {"activities": out, "tokens": g.client.dumps()}
 
 
-ROUTES = {"/login": login, "/login/mfa": login_mfa, "/day": day, "/activities": activities}
+
+
+# ---------------------------------------------------------------- workouts to the watch
+
+_STEP_TYPES = {
+    "warmup": (gw.StepType.WARMUP, "warmup"),
+    "cooldown": (gw.StepType.COOLDOWN, "cooldown"),
+    "interval": (gw.StepType.INTERVAL, "interval"),
+    "recovery": (gw.StepType.RECOVERY, "recovery"),
+    "rest": (gw.StepType.REST, "rest"),
+    "other": (gw.StepType.OTHER, "other"),
+}
+_SPORTS = {
+    "running": (gw.RunningWorkout, None),
+    "cycling": (gw.CyclingWorkout, None),
+    "swimming": (gw.SwimmingWorkout, None),
+    "strength": (gw.StrengthWorkout, None),
+    "cardio": (gw.BaseWorkout, {"sportTypeId": gw.SportType.CARDIO_TRAINING, "sportTypeKey": "cardio_training"}),
+    "hiit": (gw.BaseWorkout, {"sportTypeId": gw.SportType.HIIT, "sportTypeKey": "hiit"}),
+    "mobility": (gw.BaseWorkout, {"sportTypeId": gw.SportType.MOBILITY, "sportTypeKey": "mobility"}),
+    "yoga": (gw.BaseWorkout, {"sportTypeId": gw.SportType.YOGA, "sportTypeKey": "yoga"}),
+}
+_AVOID = ("banded", "band-assisted", "sandbag", "wheelchair", "kneeling", "single-arm", "one-arm", "assisted", "weighted", "swiss ball", "bosu", "trx")
+
+
+# Gym names Garmin's catalogue spells differently (or lacks).
+_ALIASES = {
+    "1 arm row": "dumbbell row",
+    "one arm row": "dumbbell row",
+    "single arm row": "dumbbell row",
+    "one arm dumbbell row": "dumbbell row",
+    "ohp": "overhead press",
+    "military press": "overhead press",
+    "rdl": "romanian deadlift",
+    "chin up": "chin-up",
+    "pullup": "pull-up",
+    "pull up": "pull-up",
+    "push up": "push-up",
+    "copenhagen plank": "side plank",
+    "copenhagen": "side plank",
+    "kb swing": "kettlebell swing",
+    "kb swings": "kettlebell swing",
+}
+
+
+def _singular(t: str) -> str:
+    return " ".join(w[:-1] if len(w) > 2 and w.endswith("s") and not w.endswith(("ss", "us")) else w for w in t.split())
+
+
+_BY_LOWER = {e["display_name"].lower(): e for e in gx.EXERCISES if e["display_name"].lower() != "unknown"}
+
+
+def _best(term: str) -> dict | None:
+    # Garmin spells "pull-up", "push-up", "step-up", "chin-up", "sit-up" with a hyphen.
+    t = re.sub(r"\b(pull|push|step|chin|sit) ups?\b", r"\1-up", term)
+    exact = _BY_LOWER.get(t) or _BY_LOWER.get(f"{t}s")
+    if exact:
+        return exact
+    cands = [e for e in gx.find(t) if e["display_name"].lower() != "unknown"]
+    if not cands:
+        return None
+
+    def score(e: dict) -> tuple:
+        plain = e["display_name"].lower().replace("-", " ")
+        unwanted = sum(1 for a in _AVOID if a in plain and a not in t)
+        return (
+            plain != t.replace("-", " "),
+            plain not in (f"barbell {t}", f"dumbbell {t}", f"{t}s"),
+            unwanted,
+            not e.get("exercise"),  # a specific exercise over a bare category
+            len(plain),
+        )
+
+    return sorted(cands, key=score)[0]
+
+
+def pick_exercise(term: str) -> dict | None:
+    """The Garmin exercise a plain gym name most likely means ("back squat" → Back Squats).
+
+    Tries known aliases, then the full name, then drops leading words ("copenhagen plank" → plank).
+    """
+    t = " ".join(term.lower().replace("-", " ").split())
+    if not t:
+        return None
+    t = _ALIASES.get(t, _ALIASES.get(_singular(t), t))
+    for form in dict.fromkeys((_singular(t), t)):  # singular first: "pull-ups" means the plain pull-up
+        words = form.split()
+        for i in range(len(words)):
+            e = _best(" ".join(words[i:]))
+            if e:
+                return e
+    return None
+
+
+def _pace(text: str, per_m: float) -> float:
+    """"4:50" per km (or per 100 m) → metres per second."""
+    m, _, s = str(text).partition(":")
+    secs = int(m) * 60 + int(s or 0)
+    if secs <= 0:
+        raise BridgeError(400, "bad_pace", str(text))
+    return per_m / secs
+
+
+def _target(step: dict, sport: str) -> dict:
+    """Pace, heart-rate zone, heart-rate range or power range as library target kwargs."""
+    t = None
+    if step.get("pace_per_km") and sport == "running":
+        fast, slow = step["pace_per_km"][0], step["pace_per_km"][-1]
+        t = gw.PaceTarget(lower_limit=min(_pace(fast, 1000), _pace(slow, 1000)), upper_limit=max(_pace(fast, 1000), _pace(slow, 1000)))
+    elif step.get("pace_per_100m") and sport == "swimming":
+        fast, slow = step["pace_per_100m"][0], step["pace_per_100m"][-1]
+        t = gw.PaceTarget(lower_limit=min(_pace(fast, 100), _pace(slow, 100)), upper_limit=max(_pace(fast, 100), _pace(slow, 100)))
+    elif step.get("hr_zone"):
+        t = gw.HeartRateZoneTarget(zone_number=int(step["hr_zone"]))
+    elif step.get("hr_bpm"):
+        lo, hi = sorted(step["hr_bpm"])[0], sorted(step["hr_bpm"])[-1]
+        t = gw.CustomHeartRateTarget(lower_limit=lo, upper_limit=hi)
+    elif step.get("power_w"):
+        lo, hi = sorted(step["power_w"])[0], sorted(step["power_w"])[-1]
+        t = gw.CustomPowerTarget(lower_limit=lo, upper_limit=hi)
+    return gw._target_kwargs(t, None) if t else {}
+
+
+def build_workout(spec: dict) -> tuple[dict, list[str], int]:
+    """Neutral workout spec → Garmin workout JSON. Returns (json, warnings, estimated seconds)."""
+    sport = spec.get("sport", "running")
+    if sport not in _SPORTS:
+        raise BridgeError(400, "unsupported_sport", sport)
+    cls, sport_type = _SPORTS[sport]
+    order = [0]
+    warnings: list[str] = []
+    est = [0.0]
+
+    def next_order() -> int:
+        order[0] += 1
+        return order[0]
+
+    def exec_step(st: dict) -> gw.ExecutableStep:
+        kind = st.get("kind", "interval")
+        if kind not in _STEP_TYPES:
+            raise BridgeError(400, "bad_step", kind)
+        type_id, type_key = _STEP_TYPES[kind]
+        if st.get("time_s"):
+            end, value = {"conditionTypeId": gw.ConditionType.TIME, "conditionTypeKey": "time", "displayOrder": 2, "displayable": True}, float(st["time_s"])
+            est[0] += value
+        elif st.get("distance_m"):
+            end, value = {"conditionTypeId": gw.ConditionType.DISTANCE, "conditionTypeKey": "distance", "displayOrder": 3, "displayable": True}, float(st["distance_m"])
+            est[0] += value / (3.0 if sport == "running" else 8.0 if sport == "cycling" else 1.0)
+        else:
+            end, value = {"conditionTypeId": gw.ConditionType.LAP_BUTTON, "conditionTypeKey": "lap.button", "displayOrder": 1, "displayable": True}, None
+        tk = _target(st, sport)
+        return gw.ExecutableStep(
+            stepOrder=next_order(),
+            stepType={"stepTypeId": type_id, "stepTypeKey": type_key, "displayOrder": type_id},
+            endCondition=end,
+            endConditionValue=value,
+            targetType=tk.get("target_type") or {"workoutTargetTypeId": gw.TargetType.NO_TARGET, "workoutTargetTypeKey": "no.target", "displayOrder": 1},
+            targetValueOne=tk.get("target_value_one"),
+            targetValueTwo=tk.get("target_value_two"),
+            zoneNumber=tk.get("zone_number"),
+            description=(st.get("note") or None),
+        )
+
+    def strength_step(st: dict):
+        ex = pick_exercise(st.get("exercise", ""))
+        if not ex:
+            raise BridgeError(400, "unknown_exercise", st.get("exercise", ""))
+        sets, rest = int(st.get("sets") or 1), float(st.get("rest_s") or 90)
+        o = next_order()
+        if st.get("time_s"):
+            group = gw.create_strength_timed_set(ex["category"], step_order=o, sets=sets, duration_seconds=float(st["time_s"]), rest_seconds=rest, exercise_name=ex.get("exercise") or "", weight_kg=st.get("weight_kg"), description=st.get("note"))
+            est[0] += sets * (float(st["time_s"]) + rest)
+        else:
+            group = gw.create_strength_set(ex["category"], step_order=o, sets=sets, reps=int(st.get("reps") or 8), rest_seconds=rest, exercise_name=ex.get("exercise") or "", weight_kg=st.get("weight_kg"), description=st.get("note"))
+            est[0] += sets * (int(st.get("reps") or 8) * 4 + rest)
+        # Report real substitutions only, not "pull-ups" → "Pull-up".
+        same = lambda x: _singular(" ".join(str(x).lower().replace("-", " ").split()))  # noqa: E731
+        if same(ex["display_name"]) != same(st.get("exercise", "")):
+            warnings.append(f'{st.get("exercise")} → {ex["display_name"]}')
+        # Renumber the group's own steps after its order, so every step order stays unique.
+        for child in getattr(group, "workoutSteps", []) or []:
+            child.stepOrder = next_order()
+        return group
+
+    def walk(steps: list[dict]):
+        out = []
+        for st in steps:
+            if "repeat" in st:
+                o = next_order()
+                children = walk(st.get("steps") or [])
+                inner_est = 0
+                out.append(gw.create_repeat_group(int(st["repeat"]), children, step_order=o, skip_last_rest_step=st.get("skip_last_rest")))
+                del inner_est
+            elif st.get("exercise"):
+                out.append(strength_step(st))
+            else:
+                out.append(exec_step(st))
+        return out
+
+    # Repeats count their children once while walking; scale the estimate for the iterations.
+    def estimate(steps: list[dict]) -> float:
+        total = 0.0
+        for st in steps:
+            if "repeat" in st:
+                total += int(st["repeat"]) * estimate(st.get("steps") or [])
+            elif st.get("exercise"):
+                n = int(st.get("sets") or 1)
+                total += n * (float(st.get("time_s") or 0) or int(st.get("reps") or 8) * 4) + n * float(st.get("rest_s") or 90)
+            elif st.get("time_s"):
+                total += float(st["time_s"])
+            elif st.get("distance_m"):
+                total += float(st["distance_m"]) / (3.0 if sport == "running" else 8.0 if sport == "cycling" else 1.0)
+        return total
+
+    steps = walk(spec.get("steps") or [])
+    if not steps:
+        raise BridgeError(400, "no_steps")
+    seconds = int(estimate(spec.get("steps") or []))
+    seg_sport = sport_type or cls.model_fields["sportType"].default_factory()  # type: ignore[misc]
+    kwargs: dict[str, Any] = {
+        "workoutName": str(spec.get("name") or "open-coach workout")[:80],
+        "estimatedDurationInSecs": seconds,
+        "description": (spec.get("description") or "")[:1000] or None,
+        "workoutSegments": [gw.WorkoutSegment(segmentOrder=1, sportType=seg_sport, workoutSteps=steps)],
+    }
+    if sport_type:
+        kwargs["sportType"] = sport_type
+    w = cls(**kwargs)
+    data = w.to_dict()
+    if sport == "swimming":
+        pool = float(spec.get("pool_length_m") or 25)
+        data["poolLength"] = pool
+        data["poolLengthUnit"] = {"unitId": 1, "unitKey": "meter", "factor": 100.0}
+    return data, warnings, seconds
+
+
+def workout_preview(body: dict) -> dict:
+    data, warnings, seconds = build_workout(body.get("workout") or {})
+    return {"workout": data, "warnings": warnings, "estimated_s": seconds}
+
+
+def workout_send(body: dict) -> dict:
+    """Upload the workout and, with a date, put it in the Garmin calendar (it then syncs to the watch)."""
+    data, warnings, seconds = build_workout(body.get("workout") or {})
+    g = _client(body.get("tokens", ""))
+    created = _wrap(lambda: g.upload_workout(data)) or {}
+    workout_id = created.get("workoutId")
+    if not workout_id:
+        raise BridgeError(502, "upload_failed", json.dumps(created)[:200])
+    scheduled_id = None
+    if body.get("date"):
+        sched = _wrap(lambda: g.schedule_workout(workout_id, body["date"])) or {}
+        scheduled_id = sched.get("workoutScheduleId") or _get(sched, "workout", "workoutScheduleId")
+    return {"workout_id": str(workout_id), "scheduled_id": str(scheduled_id) if scheduled_id else None, "warnings": warnings, "estimated_s": seconds, "tokens": g.client.dumps()}
+
+
+def workout_delete(body: dict) -> dict:
+    g = _client(body.get("tokens", ""))
+    wid = body.get("workout_id")
+    if not wid:
+        raise BridgeError(400, "missing_workout_id")
+    _wrap(lambda: g.delete_workout(wid))
+    return {"deleted": True, "tokens": g.client.dumps()}
+
+ROUTES = {
+    "/login": login,
+    "/login/mfa": login_mfa,
+    "/day": day,
+    "/activities": activities,
+    "/workout/preview": workout_preview,
+    "/workout/send": workout_send,
+    "/workout/delete": workout_delete,
+}
 
 
 class Handler(BaseHTTPRequestHandler):
