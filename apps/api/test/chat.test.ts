@@ -12,9 +12,15 @@ const enc = new Encryptor(Buffer.alloc(32, 3).toString("base64"));
 
 /** A pretend coach: reacts to keywords by calling the real tools. */
 let lastCtx: CoachContext | null = null;
+let lastImage: { mime: string; base64: string } | undefined;
 let failNext = false;
-const fakeTurn: RunTurn = async (_cfg, ctx, text, exec) => {
+const fakeTurn: RunTurn = async (_cfg, ctx, text, exec, image) => {
   lastCtx = ctx;
+  lastImage = image;
+  if (image) {
+    await exec("log_meal", { name: "lunch", description: "chicken, rice and broccoli (from photo)", kcal: 620, protein_g: 48 });
+    return { text: "That looks like about 150 g chicken and 200 g rice. Logged as an estimate.", inputTokens: 1, outputTokens: 1 };
+  }
   if (failNext) {
     failNext = false;
     throw new LlmError("ai_rate_limited");
@@ -139,6 +145,34 @@ describe.skipIf(!url)("coach chat (needs TEST_DATABASE_URL)", () => {
     expect(first.hasMore).toBe(true);
     const older = (await app.inject({ url: `/api/chat/messages?limit=3&before=${first.messages[0].id}`, headers: { cookie } })).json();
     expect(older.messages.at(-1).id).toBeLessThan(first.messages[0].id);
+  });
+
+  it("takes a photo, stores it, shows it and logs the meal", async () => {
+    // a real (tiny) JPEG header is not needed: the server only checks type and size
+    const jpeg = Buffer.alloc(2000, 7).toString("base64");
+    const res = await app.inject({ method: "POST", url: "/api/chat", headers: { cookie }, payload: { text: "", image: `data:image/jpeg;base64,${jpeg}` } });
+    expect(res.statusCode).toBe(200);
+    expect(lastImage).toEqual({ mime: "image/jpeg", base64: jpeg });
+    const msgs = res.json().messages;
+    expect(msgs.map((m: { role: string }) => m.role)).toEqual(["user", "receipt", "assistant"]);
+    expect(msgs[0].imageId).toMatch(/^[0-9a-f-]{36}$/);
+    const img = await app.inject({ url: `/api/images/${msgs[0].imageId}`, headers: { cookie } });
+    expect(img.headers["content-type"]).toBe("image/jpeg");
+    expect(img.rawPayload.length).toBe(2000);
+    expect((await app.inject({ url: `/api/images/${msgs[0].imageId}` })).statusCode).toBe(401);
+    // later turns know a photo was sent, without resending it
+    await send("hello after photo");
+    expect(lastCtx!.history.some((h) => h.role === "user" && h.text.includes("[sent a photo]"))).toBe(true);
+    expect(lastImage).toBeUndefined();
+  });
+
+  it("rejects broken images, and says when the AI can't see photos", async () => {
+    const bad = await app.inject({ method: "POST", url: "/api/chat", headers: { cookie }, payload: { text: "x", image: "data:image/gif;base64,AAAA" } });
+    expect(bad.statusCode).toBe(400);
+    await db.update(aiProviders).set({ kind: "openai_compatible", model: "qwen3:8b", baseUrl: "http://x/v1" });
+    const res = await app.inject({ method: "POST", url: "/api/chat", headers: { cookie }, payload: { text: "", image: `data:image/jpeg;base64,${Buffer.alloc(500, 1).toString("base64")}` } });
+    expect(res.json()).toEqual({ error: "ai_cant_see_images" });
+    await db.update(aiProviders).set({ kind: "anthropic", model: "claude-haiku-5-5", baseUrl: null });
   });
 
   it("needs sign-in", async () => {

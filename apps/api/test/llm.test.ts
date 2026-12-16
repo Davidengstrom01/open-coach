@@ -158,3 +158,29 @@ describe("provider errors", () => {
     expect(err.code).toBe("ai_no_credits");
   });
 });
+
+describe("photos", () => {
+  const image = { mime: "image/jpeg" as const, base64: Buffer.from("fake-jpeg-bytes").toString("base64") };
+  it("Claude gets the photo as an image block before the text", async () => {
+    seen.length = 0;
+    script = [{ id: "m", type: "message", role: "assistant", model: "x", stop_reason: "end_turn", usage: { input_tokens: 1, output_tokens: 1 }, content: [{ type: "text", text: "Looks like chicken and rice." }] }];
+    await runTurn({ kind: "anthropic", model: "claude-haiku-5-5", apiKey: "k", baseUrl: base }, ctx, "lunch", exec, image);
+    const last = seen[0].body.messages.at(-1);
+    expect(last.content[0]).toEqual({ type: "image", source: { type: "base64", media_type: "image/jpeg", data: image.base64 } });
+    expect(last.content[1]).toEqual({ type: "text", text: "lunch" });
+  });
+  it("OpenAI-compatible APIs (Gemini) get it as an image_url data URL", async () => {
+    seen.length = 0;
+    script = [{ id: "c", object: "chat.completion", created: 0, model: "g", choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: "ok" } }] }];
+    await runTurn({ kind: "gemini", model: "gemini-3.5-flash-lite", apiKey: "k", baseUrl: base }, ctx, "lunch", exec, image);
+    const last = seen[0].body.messages.at(-1);
+    expect(last.content[1]).toEqual({ type: "image_url", image_url: { url: `data:image/jpeg;base64,${image.base64}` } });
+  });
+  it("knows which local models can see", async () => {
+    const { canSeeImages } = await import("../src/coach/llm.js");
+    expect(canSeeImages({ kind: "openai_compatible", model: "qwen3:8b" })).toBe(false);
+    expect(canSeeImages({ kind: "openai_compatible", model: "qwen2.5vl:7b" })).toBe(true);
+    expect(canSeeImages({ kind: "openai_compatible", model: "gemma3:4b" })).toBe(true);
+    expect(canSeeImages({ kind: "gemini", model: "gemini-3.5-flash-lite" })).toBe(true);
+  });
+});

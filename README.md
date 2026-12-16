@@ -76,6 +76,15 @@ Garmin has no official API for personal use. The sync runs in a small internal P
 library) that only the app can reach. It can stop working when Garmin changes its sign-in; updating
 the library usually fixes it.
 
+### Meal photos
+
+Tap the camera button in the chat, take or pick a photo (a meal, a package or a nutrition label), add
+a note if you like ("drank the whole bottle") and send. The coach names what it sees, the portion it
+assumes, and logs calories and macros as an estimate (exact numbers from a label). Photos are shrunk on
+the phone (max 1280 px) and kept on your server; only the photo you just sent goes to the AI. Works
+with Claude, Gemini and ChatGPT, and with local vision models (e.g. `qwen2.5vl`, `gemma3`); text-only
+local models say they can't see photos.
+
 ### Check-ins and notifications
 
 The server runs the coach's schedule itself: the morning plan and evening follow-up at the times

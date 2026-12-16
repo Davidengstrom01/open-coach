@@ -1,8 +1,8 @@
 import { eq } from "drizzle-orm";
-import { aiProviders, auditLog, messages, type Db } from "@open-coach/db";
+import { aiProviders, auditLog, images, messages, type Db } from "@open-coach/db";
 import type { Encryptor } from "../lib/crypto.js";
 import { buildContext } from "./context.js";
-import type { LlmConfig, RunTurn } from "./llm.js";
+import { canSeeImages, type LlmConfig, type RunTurn, type TurnImage } from "./llm.js";
 import { runTool } from "./tools.js";
 
 export type MessageRow = typeof messages.$inferSelect;
@@ -13,6 +13,7 @@ const busy = new Set<string>();
 export const isBusy = (userId: string) => busy.has(userId);
 
 export class NoAiError extends Error {}
+export class CantSeeImagesError extends Error {}
 export class BusyError extends Error {}
 
 export interface TurnOptions {
@@ -26,6 +27,8 @@ export interface TurnOptions {
   saveAsUserMessage: boolean;
   /** Kind of the coach's reply: "chat", or "followup_am" / "followup_pm" / "reminder". */
   replyKind: MessageKind;
+  /** A photo with the message (stored on the server, sent to the AI with this turn only). */
+  image?: TurnImage;
 }
 
 /** The AI the coach uses, ready for the adapter, or null if none is set up. */
@@ -42,12 +45,19 @@ export async function coachTurn(o: TurnOptions): Promise<MessageRow[]> {
   if (busy.has(o.userId)) throw new BusyError();
   const [provider] = await o.db.select().from(aiProviders).where(eq(aiProviders.isDefault, true)).limit(1);
   if (!provider) throw new NoAiError();
+  if (o.image && !canSeeImages(provider)) throw new CantSeeImagesError();
   busy.add(o.userId);
   const created: MessageRow[] = [];
   try {
     const ctx = await buildContext(o.db, o.userId);
     if (o.saveAsUserMessage) {
-      const [m] = await o.db.insert(messages).values({ userId: o.userId, role: "user", content: o.text }).returning();
+      let attachments: { type: "image"; id: string }[] | undefined;
+      if (o.image) {
+        const data = Buffer.from(o.image.base64, "base64");
+        const [img] = await o.db.insert(images).values({ userId: o.userId, mime: o.image.mime, data, bytes: data.length }).returning({ id: images.id });
+        attachments = [{ type: "image", id: img!.id }];
+      }
+      const [m] = await o.db.insert(messages).values({ userId: o.userId, role: "user", content: o.text, attachments }).returning();
       created.push(m!);
     }
     const exec = async (name: string, input: unknown) => {
@@ -66,8 +76,9 @@ export async function coachTurn(o: TurnOptions): Promise<MessageRow[]> {
       const result = await o.runTurn(
         { kind: provider.kind, model: provider.model, apiKey: provider.apiKeyEnc ? o.enc.decrypt(provider.apiKeyEnc) : null, baseUrl: provider.baseUrl },
         ctx,
-        o.text,
+        o.image ? `${o.text || "Here is a photo of what I ate."}\n\n[The user attached a photo.]` : o.text,
         exec,
+        o.image,
       );
       const [m] = await o.db
         .insert(messages)

@@ -485,3 +485,21 @@ export const garminAccounts = pgTable("garmin_accounts", {
   lastError: text("last_error"),
   lastErrorAt: timestamp("last_error_at", { withTimezone: true }),
 });
+
+// ---------- Photos (meal photos in the chat) ----------
+
+const bytea = customType<{ data: Buffer }>({ dataType: () => "bytea" });
+
+/** Photos sent in the chat, kept on the server (already shrunk on the phone). */
+export const images = pgTable(
+  "images",
+  {
+    id: id(),
+    userId: userId(),
+    mime: text("mime").notNull(),
+    data: bytea("data").notNull(),
+    bytes: integer("bytes").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index("images_user_idx").on(t.userId)],
+);

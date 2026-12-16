@@ -1,11 +1,12 @@
 import { and, desc, eq, gt, gte, inArray, lt } from "drizzle-orm";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { auditLog, healthDays, messages, plannedSessions, trainingSessions, users, type Db } from "@open-coach/db";
+import { auditLog, healthDays, images, messages, plannedSessions, trainingSessions, users, type Db } from "@open-coach/db";
 import type { Encryptor } from "../lib/crypto.js";
 import { undoWrite } from "./audit.js";
 import { buildContext } from "./context.js";
 import { LlmError, type RunTurn } from "./llm.js";
-import { BusyError, coachTurn, NoAiError, type MessageRow } from "./turn.js";
+import { BusyError, CantSeeImagesError, coachTurn, NoAiError, type MessageRow } from "./turn.js";
+import type { TurnImage } from "./llm.js";
 import { weekStart } from "../dashboards/routes.js";
 import { addDays, isValidTimeZone, localDate } from "./time.js";
 
@@ -22,6 +23,8 @@ export interface ChatMessage {
   at: string;
   auditId?: string;
   undone?: boolean;
+  /** A photo the user sent with this message. */
+  imageId?: string;
   /** A button on a receipt: send a prepared workout to the watch. */
   action?: { type: "send_workout"; plannedSessionId: string; sent: boolean };
   /** Set on messages the coach sent on its own: morning plan, evening follow-up, reminder. */
@@ -39,9 +42,10 @@ function toChat(m: MessageRow, undone: Set<string>, sent: Map<string, boolean> =
     }
     return out;
   }
-  if (m.role === "event" || !m.content) return null;
+  if (m.role === "event" || (!m.content && !Array.isArray(m.attachments))) return null;
   const proactive = m.kind === "followup_am" || m.kind === "followup_pm" || m.kind === "reminder";
-  return { id: m.id, role: m.role, text: m.content, at: m.createdAt.toISOString(), ...(proactive && { kind: m.kind as ChatMessage["kind"] }) };
+  const imageId = Array.isArray(m.attachments) ? (m.attachments as { type: string; id: string }[]).find((a) => a.type === "image")?.id : undefined;
+  return { id: m.id, role: m.role, text: m.content, at: m.createdAt.toISOString(), ...(proactive && { kind: m.kind as ChatMessage["kind"] }), ...(imageId && { imageId }) };
 }
 
 async function undoneSet(db: Db, rows: MessageRow[]) {
@@ -93,38 +97,62 @@ export async function chatRoutes(app: FastifyInstance, deps: ChatDeps) {
     },
   );
 
-  app.post<{ Body: { text: string; tz?: string } }>(
+  app.post<{ Body: { text: string; tz?: string; image?: string } }>(
     "/api/chat",
     {
       config: { rateLimit: { max: 60, timeWindow: "5 minutes" } },
       preHandler: requireUser,
+      bodyLimit: 6 * 1024 * 1024,
       schema: {
         body: {
           type: "object",
           required: ["text"],
           additionalProperties: false,
-          properties: { text: { type: "string", minLength: 1, maxLength: 4000 }, tz: { type: "string", maxLength: 64 } },
+          properties: {
+            text: { type: "string", maxLength: 4000 },
+            tz: { type: "string", maxLength: 64 },
+            image: { type: "string", maxLength: 5_600_000, pattern: "^data:image/(jpeg|png|webp);base64," },
+          },
         },
       },
     },
     async (req, reply) => {
       const user = req.user!;
       const text = req.body.text.trim();
-      if (!text) return reply.code(400).send({ error: "empty" });
+      let image: TurnImage | undefined;
+      if (req.body.image) {
+        const m = /^data:(image\/(?:jpeg|png|webp));base64,(.+)$/s.exec(req.body.image);
+        const bytes = m ? Buffer.byteLength(m[2]!, "base64") : 0;
+        if (!m || bytes > 4 * 1024 * 1024 || bytes < 100) return reply.code(400).send({ error: "bad_image" });
+        image = { mime: m[1] as TurnImage["mime"], base64: m[2]! };
+      }
+      if (!text && !image) return reply.code(400).send({ error: "empty" });
       // Keep "today" right for the phone's time zone.
       const tz = req.body.tz;
       if (tz && tz !== user.timezone && isValidTimeZone(tz)) await db.update(users).set({ timezone: tz }).where(eq(users.id, user.id));
       try {
-        const created = await coachTurn({ db, enc, runTurn: deps.runTurn, userId: user.id, text, saveAsUserMessage: true, replyKind: "chat" });
+        const created = await coachTurn({ db, enc, runTurn: deps.runTurn, userId: user.id, text, saveAsUserMessage: true, replyKind: "chat", image });
         return { messages: created.map((r) => toChat(r, new Set())).filter(Boolean) };
       } catch (err) {
         if (err instanceof NoAiError) return reply.code(409).send({ error: "no_ai" });
+        if (err instanceof CantSeeImagesError) return reply.code(400).send({ error: "ai_cant_see_images" });
         if (err instanceof BusyError) return reply.code(409).send({ error: "busy" });
         const code = err instanceof LlmError ? err.code : "ai_error";
         req.log.error({ err }, "chat turn failed");
         const created = ((err as { created?: MessageRow[] }).created ?? []).map((r) => toChat(r, new Set())).filter(Boolean);
         return reply.code(502).send({ error: code, messages: created });
       }
+    },
+  );
+
+  /** A photo from the chat, only to its owner. */
+  app.get<{ Params: { id: string } }>(
+    "/api/images/:id",
+    { preHandler: requireUser, schema: { params: { type: "object", properties: { id: { type: "string", format: "uuid" } } } } },
+    async (req, reply) => {
+      const [img] = await db.select().from(images).where(and(eq(images.id, req.params.id), eq(images.userId, req.user!.id)));
+      if (!img) return reply.code(404).send({ error: "not_found" });
+      return reply.header("content-type", img.mime).header("cache-control", "private, max-age=31536000, immutable").header("x-content-type-options", "nosniff").send(img.data);
     },
   );
 

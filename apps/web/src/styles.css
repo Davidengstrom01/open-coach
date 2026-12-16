@@ -161,3 +161,9 @@ button.link { height: auto; padding: 4px 6px; background: transparent; color: va
 .watch-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; margin: -2px 0 10px 20px; }
 .small-btn { height: 36px; font-size: 13px; padding: 0 12px; }
 .on-watch { color: var(--accent); font-weight: 600; }
+.bubble.has-photo { padding-top: 4px; }
+.bubble .photo { display: block; width: 100%; max-width: 240px; max-height: 320px; object-fit: cover; border-radius: 12px; margin: 2px 0 6px; }
+.photo-preview { display: flex; align-items: center; gap: 10px; margin: 0 12px 8px; padding: 6px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; }
+.photo-preview img { width: 56px; height: 56px; object-fit: cover; border-radius: 10px; }
+.photo-preview span { flex: 1; }
+.composer .camera { width: 44px; height: 44px; padding: 0; border-radius: 22px; flex: none; background: var(--card); color: var(--ink); border: 1px solid #d3d6d0; }

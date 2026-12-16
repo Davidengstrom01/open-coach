@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { api, ApiError, errorText } from "./api.ts";
 import type { Area } from "./Dashboards.tsx";
+import { shrinkPhoto } from "./photo.ts";
 
 interface Msg {
   id: number;
@@ -10,6 +11,9 @@ interface Msg {
   auditId?: string;
   undone?: boolean;
   pending?: boolean;
+  imageId?: string;
+  /** Local preview while the photo is uploading. */
+  localImage?: string;
   kind?: "followup_am" | "followup_pm" | "reminder";
   action?: { type: "send_workout"; plannedSessionId: string; sent: boolean };
 }
@@ -78,6 +82,8 @@ export function Chat({ onSettings, onOpen, draft }: { onSettings: () => void; on
   const [loaded, setLoaded] = useState(false);
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
+  const [photo, setPhoto] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
   const [error, setError] = useState<string | null>(null);
   const [today, setToday] = useState<Today | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -155,24 +161,41 @@ export function Chat({ onSettings, onOpen, draft }: { onSettings: () => void; on
     });
   };
 
+  const pickPhoto = async (file: File | undefined) => {
+    if (!file) return;
+    setError(null);
+    try {
+      setPhoto(await shrinkPhoto(file));
+    } catch {
+      setError("Couldn't read that photo. Try another one.");
+    } finally {
+      if (fileRef.current) fileRef.current.value = "";
+    }
+  };
+
   const send = async (e?: FormEvent) => {
     e?.preventDefault();
     const t = text.trim();
-    if (!t || sending) return;
+    const img = photo;
+    if ((!t && !img) || sending) return;
     setText("");
+    setPhoto(null);
     setError(null);
     setSending(true);
     stick.current = true;
-    const temp: Msg = { id: -Date.now(), role: "user", text: t, at: new Date().toISOString(), pending: true };
+    const temp: Msg = { id: -Date.now(), role: "user", text: t, at: new Date().toISOString(), pending: true, ...(img && { localImage: img }) };
     setMsgs((m) => [...m, temp]);
     try {
-      const r = await api<{ messages: Msg[] }>("/api/chat", { text: t, tz: TZ });
+      const r = await api<{ messages: Msg[] }>("/api/chat", { text: t, tz: TZ, ...(img && { image: img }) });
       setMsgs((m) => [...m.filter((x) => x.id !== temp.id), ...r.messages]);
       loadToday();
     } catch (err) {
       const saved = err instanceof ApiError ? (err.data?.messages as Msg[] | undefined) : undefined;
       setMsgs((m) => [...m.filter((x) => x.id !== temp.id), ...(saved ?? [{ ...temp, pending: false }])]);
-      if (!saved) setText(t);
+      if (!saved) {
+        setText(t);
+        if (img) setPhoto(img);
+      }
       setError(errorText(err));
     } finally {
       setSending(false);
@@ -280,7 +303,8 @@ export function Chat({ onSettings, onOpen, draft }: { onSettings: () => void; on
             <div key={m.id}>
               {sep}
               {m.kind && <span className="kind-label">{KIND_LABEL[m.kind]}</span>}
-              <div className={`bubble ${m.role}${m.pending ? " pending" : ""}`}>
+              <div className={`bubble ${m.role}${m.pending ? " pending" : ""}${m.imageId || m.localImage ? " has-photo" : ""}`}>
+                {(m.imageId || m.localImage) && <img className="photo" src={m.localImage ?? `/api/images/${m.imageId}`} alt="Photo you sent" loading="lazy" />}
                 {m.text}
                 <time>{time(m.at)}</time>
               </div>
@@ -301,7 +325,23 @@ export function Chat({ onSettings, onOpen, draft }: { onSettings: () => void; on
           {error}
         </div>
       )}
+      {photo && (
+        <div className="photo-preview">
+          <img src={photo} alt="Photo to send" />
+          <span className="muted small">Add a note (optional), then send.</span>
+          <button className="icon" aria-label="Remove photo" onClick={() => setPhoto(null)}>
+            ✕
+          </button>
+        </div>
+      )}
       <form className="composer" onSubmit={send}>
+        <input ref={fileRef} type="file" accept="image/*" hidden onChange={(e) => void pickPhoto(e.target.files?.[0])} />
+        <button type="button" className="camera" aria-label="Add a photo" onClick={() => fileRef.current?.click()} disabled={sending}>
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M4 8h3l2-3h6l2 3h3v11H4z" />
+            <circle cx="12" cy="13" r="3.5" />
+          </svg>
+        </button>
         <label htmlFor="msg" className="sr-only">
           Message the coach
         </label>
@@ -310,7 +350,7 @@ export function Chat({ onSettings, onOpen, draft }: { onSettings: () => void; on
           id="msg"
           rows={1}
           value={text}
-          placeholder="Log food, ask, or change settings"
+          placeholder={photo ? "What is it? (optional)" : "Log food, ask, or change settings"}
           onChange={(e) => {
             setText(e.target.value);
             e.target.style.height = "auto";
@@ -318,7 +358,7 @@ export function Chat({ onSettings, onOpen, draft }: { onSettings: () => void; on
           }}
           onKeyDown={onKey}
         />
-        <button aria-label="Send" disabled={sending || !text.trim()}>
+        <button aria-label="Send" disabled={sending || (!text.trim() && !photo)}>
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M5 12h14M13 6l6 6-6 6" />
           </svg>

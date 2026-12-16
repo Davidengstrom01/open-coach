@@ -43,6 +43,8 @@ const messages: Record<string, string> = {
   ai_unreachable: "Couldn't reach the AI. Check the connection or that your local model is running.",
   ai_error: "The AI had a problem answering. Try again.",
   no_ai: "Connect an AI in settings first.",
+  ai_cant_see_images: "Your AI can't look at photos. Switch to Gemini or Claude in settings (gear → AI), or describe the food instead.",
+  bad_image: "That photo couldn't be used. Try another one.",
   busy: "Still answering your last message.",
   cannot_undo: "That was already undone.",
   garmin_auth: "Garmin didn't accept that. Check the email, password or code.",

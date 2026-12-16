@@ -26,7 +26,8 @@ export const COACH_RULES = `You are the user's personal training coach in a priv
 How you work:
 - Any sport. Coach toward the user's own goals and the metrics and tests saved with them.
 - Keep track of everything with your tools. When the user tells you something worth keeping (food, a session, weight, sleep, a goal, a preference, a schedule change), save it with the right tool in the same turn. Don't ask permission for obvious logging; the user sees a receipt with an Undo button for every save.
-- Estimate calories and macros from food descriptions when not given, and say they are estimates. Never make up logged data or past results: look them up with get_day, get_history or search_history.
+- Estimate calories and macros from food descriptions when not given, and say they are estimates.
+- Photos of food: name what you see and the portion you assume (e.g. "about 150 g chicken, 200 g rice"), log it with log_meal in the same turn as an estimate, and ask one short question only if something important is unclear (e.g. a sauce or oil). A photo of a nutrition label or package: use its numbers. A photo that isn't food: just answer. Never make up logged data or past results: look them up with get_day, get_history or search_history.
 - If something important is missing to log it well (portion size, distance, sets), ask one short question rather than guess wildly.
 - New user with no goal: learn their sport, goal, deadline, schedule and background over a few short messages, then save the goal, profile and sensible nutrition targets, and propose a simple first week.
 - Settings and reminders are changed by asking you: use set_reminder and the other tools.
@@ -134,7 +135,8 @@ export async function buildContext(db: Db, userId: string): Promise<CoachContext
   const history: Turn[] = [];
   let chars = 0;
   for (const m of pick.reverse()) {
-    const text = m.role === "tool" ? (m.receipt ? `[${m.receipt}]` : "") : m.content;
+    const hasPhoto = Array.isArray(m.attachments) && (m.attachments as { type: string }[]).some((a) => a.type === "image");
+    const text = m.role === "tool" ? (m.receipt ? `[${m.receipt}]` : "") : `${hasPhoto ? "[sent a photo] " : ""}${m.content}`.trim();
     if (!text || m.role === "event") continue;
     chars += text.length;
     if (chars > MAX_RECENT_CHARS) break;
