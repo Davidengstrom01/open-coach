@@ -50,6 +50,14 @@ encrypted on the server; the phone only ever sees its last 4 characters. Change 
   To chat with it in a terminal: `OLLAMA_HOST=172.17.0.1:11434 ollama run qwen3:8b`.
 - **Other local model**: any OpenAI-compatible server address.
 
+### Check-ins and notifications
+
+The server runs the coach's schedule itself: the morning plan and evening follow-up at the times
+you set (ask the coach, e.g. "move my evening check-in to 21:30"), any reminders you ask for, and a
+short diary entry for each day, written after 03:00. Check-ins land in the chat; to also get them
+as notifications, open Settings (gear) → Notifications → Turn on. On iPhone this works once the app
+is on the home screen (iOS 16.4+).
+
 ### Reaching it from your phone (Tailscale)
 
 The app is only reachable inside your tailnet; nothing is exposed to the internet.

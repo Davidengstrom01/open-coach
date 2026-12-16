@@ -25,13 +25,6 @@ services:
     depends_on:
       db: { condition: service_healthy }
 
-  worker:
-    build: { context: ., target: worker }
-    restart: unless-stopped
-    env_file: .env
-    extra_hosts: ["host.docker.internal:host-gateway"]
-    depends_on:
-      db: { condition: service_healthy }
 
   # Caddy serves the PWA, proxies /api and handles HTTPS ("proxy" + "web" in the plan).
   web:

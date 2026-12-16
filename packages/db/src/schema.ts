@@ -448,3 +448,24 @@ export const pairingTokens = pgTable("pairing_tokens", {
   usedAt: timestamp("used_at", { withTimezone: true }),
   createdAt: createdAt(),
 });
+
+// ---------- Server settings and push notifications ----------
+
+/** Server-wide values the app generates itself (e.g. the Web Push key pair, private half encrypted). */
+export const appConfig = pgTable("app_config", {
+  key: text("key").primaryKey(),
+  value: text("value").notNull(),
+  updatedAt: updatedAt(),
+});
+
+/** The paired phone's Web Push subscription (one per signed-in device). */
+export const pushSubscriptions = pgTable("push_subscriptions", {
+  id: id(),
+  userId: userId(),
+  endpoint: text("endpoint").notNull().unique(),
+  p256dh: text("p256dh").notNull(),
+  auth: text("auth").notNull(),
+  userAgent: text("user_agent"),
+  createdAt: createdAt(),
+  lastSuccessAt: timestamp("last_success_at", { withTimezone: true }),
+});

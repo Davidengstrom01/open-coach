@@ -147,3 +147,4 @@ button.link { height: auto; padding: 4px 6px; background: transparent; color: va
 .progress { display: flex; flex-direction: column; gap: 4px; font-size: 14px; }
 .bar-track { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; }
 .bar-track > div { height: 8px; border-radius: 4px; background: var(--accent); }
+.kind-label { align-self: flex-start; font-size: 12px; font-weight: 600; color: var(--accent); margin: 6px 0 2px 4px; }

@@ -1,11 +1,11 @@
-import { and, desc, eq, gte, inArray, lt } from "drizzle-orm";
+import { and, desc, eq, gt, gte, inArray, lt } from "drizzle-orm";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { aiProviders, auditLog, healthDays, messages, trainingSessions, users, type Db } from "@open-coach/db";
+import { auditLog, healthDays, messages, trainingSessions, users, type Db } from "@open-coach/db";
 import type { Encryptor } from "../lib/crypto.js";
 import { undoWrite } from "./audit.js";
 import { buildContext } from "./context.js";
 import { LlmError, type RunTurn } from "./llm.js";
-import { runTool } from "./tools.js";
+import { BusyError, coachTurn, NoAiError, type MessageRow } from "./turn.js";
 import { weekStart } from "../dashboards/routes.js";
 import { addDays, isValidTimeZone, localDate } from "./time.js";
 
@@ -22,9 +22,10 @@ export interface ChatMessage {
   at: string;
   auditId?: string;
   undone?: boolean;
+  /** Set on messages the coach sent on its own: morning plan, evening follow-up, reminder. */
+  kind?: "followup_am" | "followup_pm" | "reminder";
 }
 
-type MessageRow = typeof messages.$inferSelect;
 
 function toChat(m: MessageRow, undone: Set<string>): ChatMessage | null {
   if (m.role === "tool") {
@@ -32,7 +33,8 @@ function toChat(m: MessageRow, undone: Set<string>): ChatMessage | null {
     return { id: m.id, role: "receipt", text: m.receipt, at: m.createdAt.toISOString(), ...(m.toolCallId && { auditId: m.toolCallId, undone: undone.has(m.toolCallId) }) };
   }
   if (m.role === "event" || !m.content) return null;
-  return { id: m.id, role: m.role, text: m.content, at: m.createdAt.toISOString() };
+  const proactive = m.kind === "followup_am" || m.kind === "followup_pm" || m.kind === "reminder";
+  return { id: m.id, role: m.role, text: m.content, at: m.createdAt.toISOString(), ...(proactive && { kind: m.kind as ChatMessage["kind"] }) };
 }
 
 async function undoneSet(db: Db, rows: MessageRow[]) {
@@ -44,23 +46,22 @@ async function undoneSet(db: Db, rows: MessageRow[]) {
 
 export async function chatRoutes(app: FastifyInstance, deps: ChatDeps) {
   const { db, enc } = deps;
-  const busy = new Set<string>();
   const requireUser = async (req: FastifyRequest, reply: FastifyReply) => {
     if (!req.user) return reply.code(401).send({ error: "not_signed_in" });
   };
 
-  app.get<{ Querystring: { before?: number; limit?: number } }>(
+  app.get<{ Querystring: { before?: number; after?: number; limit?: number } }>(
     "/api/chat/messages",
     {
       preHandler: requireUser,
-      schema: { querystring: { type: "object", properties: { before: { type: "integer", minimum: 1 }, limit: { type: "integer", minimum: 1, maximum: 200 } } } },
+      schema: { querystring: { type: "object", properties: { before: { type: "integer", minimum: 1 }, after: { type: "integer", minimum: 0 }, limit: { type: "integer", minimum: 1, maximum: 200 } } } },
     },
     async (req) => {
       const limit = req.query.limit ?? 60;
       const rows = await db
         .select()
         .from(messages)
-        .where(and(eq(messages.userId, req.user!.id), req.query.before ? lt(messages.id, req.query.before) : undefined))
+        .where(and(eq(messages.userId, req.user!.id), req.query.before ? lt(messages.id, req.query.before) : undefined, req.query.after != null ? gt(messages.id, req.query.after) : undefined))
         .orderBy(desc(messages.id))
         .limit(limit);
       const undone = await undoneSet(db, rows);
@@ -89,55 +90,19 @@ export async function chatRoutes(app: FastifyInstance, deps: ChatDeps) {
       const user = req.user!;
       const text = req.body.text.trim();
       if (!text) return reply.code(400).send({ error: "empty" });
-      if (busy.has(user.id)) return reply.code(409).send({ error: "busy" });
-
-      const [provider] = await db.select().from(aiProviders).where(eq(aiProviders.isDefault, true)).limit(1);
-      if (!provider) return reply.code(409).send({ error: "no_ai" });
-
-      busy.add(user.id);
+      // Keep "today" right for the phone's time zone.
+      const tz = req.body.tz;
+      if (tz && tz !== user.timezone && isValidTimeZone(tz)) await db.update(users).set({ timezone: tz }).where(eq(users.id, user.id));
       try {
-        // Keep "today" right for the phone's time zone.
-        const tz = req.body.tz;
-        if (tz && tz !== user.timezone && isValidTimeZone(tz)) await db.update(users).set({ timezone: tz }).where(eq(users.id, user.id));
-
-        const ctx = await buildContext(db, user.id);
-        const [userMsg] = await db.insert(messages).values({ userId: user.id, role: "user", content: text }).returning();
-        const created: MessageRow[] = [userMsg!];
-
-        const exec = async (name: string, input: unknown) => {
-          const out = await runTool(ctx.tool, name, input);
-          if (out.receipt) {
-            const [m] = await db
-              .insert(messages)
-              .values({ userId: user.id, role: "tool", kind: "receipt", toolName: name, receipt: out.receipt, toolCallId: out.auditId, content: JSON.stringify(out.result).slice(0, 4000) })
-              .returning();
-            created.push(m!);
-            if (out.auditId) await db.update(auditLog).set({ messageId: m!.id }).where(eq(auditLog.id, out.auditId));
-          }
-          return { content: JSON.stringify(out.result).slice(0, 20_000), isError: out.isError };
-        };
-
-        try {
-          const result = await deps.runTurn(
-            { kind: provider.kind, model: provider.model, apiKey: provider.apiKeyEnc ? enc.decrypt(provider.apiKeyEnc) : null, baseUrl: provider.baseUrl },
-            ctx,
-            text,
-            exec,
-          );
-          const reply_ = result.text || "Done.";
-          const [m] = await db
-            .insert(messages)
-            .values({ userId: user.id, role: "assistant", content: reply_, provider: provider.kind, model: provider.model, inputTokens: result.inputTokens, outputTokens: result.outputTokens })
-            .returning();
-          created.push(m!);
-          return { messages: created.map((r) => toChat(r, new Set())).filter(Boolean) };
-        } catch (err) {
-          const code = err instanceof LlmError ? err.code : "ai_error";
-          req.log.error({ err }, "chat turn failed");
-          return reply.code(502).send({ error: code, messages: created.map((r) => toChat(r, new Set())).filter(Boolean) });
-        }
-      } finally {
-        busy.delete(user.id);
+        const created = await coachTurn({ db, enc, runTurn: deps.runTurn, userId: user.id, text, saveAsUserMessage: true, replyKind: "chat" });
+        return { messages: created.map((r) => toChat(r, new Set())).filter(Boolean) };
+      } catch (err) {
+        if (err instanceof NoAiError) return reply.code(409).send({ error: "no_ai" });
+        if (err instanceof BusyError) return reply.code(409).send({ error: "busy" });
+        const code = err instanceof LlmError ? err.code : "ai_error";
+        req.log.error({ err }, "chat turn failed");
+        const created = ((err as { created?: MessageRow[] }).created ?? []).map((r) => toChat(r, new Set())).filter(Boolean);
+        return reply.code(502).send({ error: code, messages: created });
       }
     },
   );

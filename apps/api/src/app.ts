@@ -9,6 +9,8 @@ import { authRoutes } from "./auth/routes.js";
 import { runTurn as realRunTurn, type RunTurn } from "./coach/llm.js";
 import { chatRoutes } from "./coach/routes.js";
 import { dashboardRoutes } from "./dashboards/routes.js";
+import { Pusher } from "./push/push.js";
+import { pushRoutes } from "./push/routes.js";
 import type { Encryptor } from "./lib/crypto.js";
 
 export interface AppOptions {
@@ -20,6 +22,8 @@ export interface AppOptions {
   listModels?: (cfg: ProviderConfig) => Promise<string[]>;
   /** Injected in tests so no real AI is called. */
   runTurn?: RunTurn;
+  /** Injected in tests so nothing is sent to real push services. */
+  pusher?: Pusher;
 }
 
 export async function buildApp(opts: AppOptions) {
@@ -44,6 +48,7 @@ export async function buildApp(opts: AppOptions) {
   await aiRoutes(app, { db: opts.db, enc: opts.enc, listModels: opts.listModels ?? realListModels });
   await chatRoutes(app, { db: opts.db, enc: opts.enc, runTurn: opts.runTurn ?? realRunTurn });
   await dashboardRoutes(app, { db: opts.db });
+  await pushRoutes(app, { db: opts.db, enc: opts.enc, pusher: opts.pusher ?? new Pusher(opts.db, opts.enc) });
 
   return app;
 }

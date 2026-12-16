@@ -3,6 +3,7 @@ import { api, errorText, type User } from "./api.ts";
 import { Chat } from "./Chat.tsx";
 import { ConnectAI, type AiStatus } from "./ConnectAI.tsx";
 import { Dashboard, type Area } from "./Dashboards.tsx";
+import { disablePush, enablePush, pushState, type PushState } from "./push.ts";
 
 type View = "chat" | "settings" | Area;
 const VIEWS: View[] = ["chat", "settings", "training", "strength", "diet", "health"];
@@ -232,6 +233,7 @@ function Home({ user, onSignOut }: { user: User; onSignOut: () => void }) {
         <h2>{user.displayName}</h2>
         <p>Reminders, goals and targets are changed by asking the coach in the chat.</p>
       </div>
+      <Notifications />
       <div className="card">
         <h2>AI</h2>
         <p>
@@ -255,5 +257,60 @@ function Home({ user, onSignOut }: { user: User; onSignOut: () => void }) {
         </button>
       </div>
     </Page>
+  );
+}
+
+function Notifications() {
+  const [state, setState] = useState<PushState | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  useEffect(() => {
+    pushState().then(setState, () => setState("unsupported"));
+  }, []);
+  const run = async (fn: () => Promise<PushState>) => {
+    setBusy(true);
+    setMsg(null);
+    try {
+      setState(await fn());
+    } catch (e) {
+      setMsg(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="card">
+      <h2>Notifications</h2>
+      {state === null && <p>Checking…</p>}
+      {state === "needs-install" && <p>On iPhone, notifications work once the app is on your home screen: Share, then Add to Home Screen, and open it from there.</p>}
+      {state === "unsupported" && <p>This browser can't show notifications from the app.</p>}
+      {state === "denied" && <p>Notifications are blocked for this app. Allow them in your phone's settings, then come back here.</p>}
+      {state === "off" && (
+        <>
+          <p>Get the morning plan, the evening follow-up and your reminders as notifications.</p>
+          <button disabled={busy} onClick={() => void run(enablePush)}>Turn on notifications</button>
+        </>
+      )}
+      {state === "on" && (
+        <>
+          <p>On. The coach's check-ins arrive as notifications on this phone.</p>
+          <div className="row">
+            <button
+              className="secondary"
+              disabled={busy}
+              onClick={async () => {
+                setMsg(null);
+                const r = await api<{ sent: number }>("/api/push/test", {}).catch((e) => (setMsg(errorText(e)), null));
+                if (r) setMsg(r.sent ? "Sent. It should arrive in a few seconds." : "Nothing was sent; try turning notifications off and on.");
+              }}
+            >
+              Send a test
+            </button>
+            <button className="secondary" disabled={busy} onClick={() => void run(disablePush)}>Turn off</button>
+          </div>
+        </>
+      )}
+      {msg && <p className="muted">{msg}</p>}
+    </div>
   );
 }

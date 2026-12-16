@@ -10,7 +10,10 @@ interface Msg {
   auditId?: string;
   undone?: boolean;
   pending?: boolean;
+  kind?: "followup_am" | "followup_pm" | "reminder";
 }
+
+const KIND_LABEL = { followup_am: "Morning plan", followup_pm: "Evening follow-up", reminder: "Reminder" } as const;
 
 interface Today {
   diet: { kcal: number; kcalTarget: number | null; proteinG: number; proteinTarget: number | null; waterMl: number; waterTarget: number | null };
@@ -110,6 +113,34 @@ export function Chat({ onSettings, onOpen, draft }: { onSettings: () => void; on
     const el = listRef.current;
     if (el && stick.current) el.scrollTop = el.scrollHeight;
   }, [msgs, sending]);
+
+  const lastId = useRef(0);
+  lastId.current = msgs.filter((m) => m.id > 0).at(-1)?.id ?? lastId.current;
+  const sendingRef = useRef(false);
+  sendingRef.current = sending;
+
+  useEffect(() => {
+    const refresh = () => {
+      if (document.visibilityState !== "visible" || sendingRef.current || !lastId.current) return;
+      api<{ messages: Msg[] }>(`/api/chat/messages?after=${lastId.current}`)
+        .then((r) => {
+          if (!r.messages.length) return;
+          stick.current = true;
+          setMsgs((m) => [...m, ...r.messages.filter((x) => !m.some((y) => y.id === x.id))]);
+          loadToday();
+        })
+        .catch(() => {});
+    };
+    document.addEventListener("visibilitychange", refresh);
+    const onSw = (e: MessageEvent) => e.data?.type === "refresh" && refresh();
+    navigator.serviceWorker?.addEventListener("message", onSw);
+    const timer = setInterval(refresh, 60_000);
+    return () => {
+      document.removeEventListener("visibilitychange", refresh);
+      navigator.serviceWorker?.removeEventListener("message", onSw);
+      clearInterval(timer);
+    };
+  }, [loadToday]);
 
   const loadEarlier = async () => {
     const el = listRef.current!;
@@ -222,6 +253,7 @@ export function Chat({ onSettings, onOpen, draft }: { onSettings: () => void; on
           return (
             <div key={m.id}>
               {sep}
+              {m.kind && <span className="kind-label">{KIND_LABEL[m.kind]}</span>}
               <div className={`bubble ${m.role}${m.pending ? " pending" : ""}`}>
                 {m.text}
                 <time>{time(m.at)}</time>

@@ -64,7 +64,7 @@ async function runAnthropic(cfg: LlmConfig, ctx: CoachContext, userText: string,
       model: cfg.model,
       max_tokens: 16000,
       system,
-      tools,
+      ...(tools.length && { tools }),
       messages,
       ...(supportsEffort(cfg.model) && { output_config: { effort: "low" as const } }),
     });
@@ -111,7 +111,7 @@ async function runOpenAI(cfg: LlmConfig, ctx: CoachContext, userText: string, ex
   let inputTokens = 0;
   let outputTokens = 0;
   for (let step = 0; step < MAX_STEPS; step++) {
-    const res = await client.chat.completions.create({ model: cfg.model, messages, tools });
+    const res = await client.chat.completions.create({ model: cfg.model, messages, ...(tools.length && { tools }) });
     inputTokens += res.usage?.prompt_tokens ?? 0;
     outputTokens += res.usage?.completion_tokens ?? 0;
     const msg = res.choices[0]?.message;
