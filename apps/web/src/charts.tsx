@@ -104,6 +104,8 @@ export function LineChart({
   digits = 0,
   avg,
   avgLabel = "7-day avg",
+  band,
+  bandLabel = "normal range",
   note,
   height = 150,
 }: {
@@ -113,12 +115,15 @@ export function LineChart({
   digits?: number;
   avg?: number | null;
   avgLabel?: string;
+  /** A shaded range, e.g. Garmin's normal HRV range. */
+  band?: { low: number; high: number } | null;
+  bandLabel?: string;
   note?: string;
   height?: number;
 }) {
   const H = height;
   const n = points.length;
-  const vals = points.map((p) => p.value).concat(avg != null ? [avg] : []);
+  const vals = points.map((p) => p.value).concat(avg != null ? [avg] : [], band ? [band.low, band.high] : []);
   const [lo, hi] = n ? niceRange(vals) : [0, 1];
   const x = (k: number) => (n <= 1 ? (PAD.l + W - PAD.r) / 2 : PAD.l + (k * (W - PAD.l - PAD.r)) / (n - 1));
   const y = (v: number) => PAD.t + (1 - (v - lo) / (hi - lo)) * (H - PAD.t - PAD.b);
@@ -130,7 +135,7 @@ export function LineChart({
   return (
     <ChartFrame
       title={title}
-      note={[note, avg != null && n > 1 ? `Dashed: ${avgLabel} ${fmt(avg, digits)} ${unit}` : null].filter(Boolean).join(" · ") || undefined}
+      note={[note, band && n > 1 ? `Shaded: ${bandLabel} ${fmt(band.low)}–${fmt(band.high)} ${unit}` : null, avg != null && n > 1 ? `Dashed: ${avgLabel} ${fmt(avg, digits)} ${unit}` : null].filter(Boolean).join(" · ") || undefined}
       table={[...points].reverse().map((p) => [shortDate(p.date), `${fmt(p.value, digits)} ${unit}`])}
     >
       {!n ? (
@@ -149,6 +154,7 @@ export function LineChart({
               </text>
             </g>
           ))}
+          {band && <rect x={PAD.l} y={y(band.high)} width={W - PAD.l - PAD.r} height={y(band.low) - y(band.high)} className="band" />}
           {avg != null && <line x1={PAD.l} x2={W - PAD.r} y1={y(avg)} y2={y(avg)} className="ref-line" />}
           <polyline points={points.map((p, k) => `${x(k)},${y(p.value)}`).join(" ")} className="series-line" />
           <circle cx={x(n - 1)} cy={y(last!.value)} r={4.5} className="series-dot" />
@@ -187,7 +193,8 @@ function Tooltip({ x, lines }: { x: number; lines: string[] }) {
 }
 
 /** Daily bars against a target line, e.g. calories per day. */
-export function BarChart({ title, points, unit, target, targetLabel = "target", note, height = 150 }: { title: string; points: (Point & { missing?: boolean })[]; unit: string; target?: number | null; targetLabel?: string; note?: string; height?: number }) {
+export function BarChart({ title, points, unit, target, targetLabel = "target", note, height = 150, weekly = false, digits = 0 }: { title: string; points: (Point & { missing?: boolean })[]; unit: string; target?: number | null; targetLabel?: string; note?: string; height?: number; weekly?: boolean; digits?: number }) {
+  const label = (d: string) => (weekly ? `wk ${shortDate(d)}` : shortDate(d));
   const H = height;
   const n = points.length;
   const [, hi] = niceRange(points.map((p) => p.value).concat(target ? [target] : []), 0.08, true);
@@ -202,8 +209,11 @@ export function BarChart({ title, points, unit, target, targetLabel = "target", 
     <ChartFrame
       title={title}
       note={[note, target ? `Dashed: ${targetLabel} ${fmt(target)} ${unit}` : null].filter(Boolean).join(" · ") || undefined}
-      table={[...points].reverse().map((p) => [shortDate(p.date), p.missing ? "not logged" : `${fmt(p.value)} ${unit}`])}
+      table={[...points].reverse().map((p) => [label(p.date), p.missing ? "not logged" : `${fmt(p.value, digits)} ${unit}`])}
     >
+      {points.every((p) => p.missing || !p.value) ? (
+        <p className="chart-empty">Nothing logged yet.</p>
+      ) : (
       <svg ref={ref} viewBox={`0 0 ${W} ${H}`} className="chart" role="img" aria-label={title} {...handlers}>
         {[0, hi / 2, hi].map((t) => (
           <g key={t}>
@@ -230,8 +240,9 @@ export function BarChart({ title, points, unit, target, targetLabel = "target", 
         <text x={W - PAD.r} y={H - 6} className="axis" textAnchor="end">
           {n ? shortDate(points.at(-1)!.date) : ""}
         </text>
-        {sel && <Tooltip x={x(i!) + bw / 2} lines={[shortDate(sel.date), sel.missing ? "not logged" : `${fmt(sel.value)} ${unit}`]} />}
+        {sel && <Tooltip x={x(i!) + bw / 2} lines={[label(sel.date), sel.missing ? "not logged" : `${fmt(sel.value, digits)} ${unit}`]} />}
       </svg>
+      )}
     </ChartFrame>
   );
 }

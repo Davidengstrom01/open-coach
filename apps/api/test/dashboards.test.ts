@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { sql } from "drizzle-orm";
-import { createDb, healthDays, meals, nutritionTargets, plannedSessions, plans, runMigrations, strengthSets, trainingSessions, users, type Db } from "@open-coach/db";
+import { eq, sql } from "drizzle-orm";
+import { createDb, goals, healthDays, meals, messages, nutritionTargets, plannedSessions, plans, runMigrations, strengthSets, tests, trainingSessions, users, waterLogs, type Db } from "@open-coach/db";
 import { buildApp } from "../src/app.js";
 import { createPairingToken } from "../src/auth/pairing.js";
 import { addDays, localDate } from "../src/coach/time.js";
@@ -43,8 +43,15 @@ describe.skipIf(!url)("dashboard endpoints (needs TEST_DATABASE_URL)", () => {
     const userId = u!.id;
 
     const [s1] = await db.insert(trainingSessions).values({ userId, date: addDays(today, -14), sport: "strength", title: "Legs", durationS: 3600 }).returning();
-    const [s2] = await db.insert(trainingSessions).values({ userId, date: today, sport: "strength", title: "Legs", durationS: 3000 }).returning();
-    await db.insert(trainingSessions).values({ userId, date: today, sport: "swimming", title: "Pool", durationS: 1800, distanceM: 2000 });
+    const [s2] = await db.insert(trainingSessions).values({ userId, date: today, sport: "strength", title: "Legs", durationS: 3000, trainingLoad: 47.4 }).returning();
+    await db.insert(trainingSessions).values({ userId, date: today, sport: "swimming", title: "Pool", durationS: 1800, distanceM: 2000, trainingLoad: 60 });
+    const [g] = await db.insert(goals).values({ userId, title: "Swim endurance & speed", tests: ["400 m swim time trial (m:ss)"] }).returning();
+    await db.insert(goals).values({ userId, title: "Build strength", tests: ["Squat 5RM (kg)"] });
+    await db.insert(tests).values([
+      { userId, date: addDays(today, -1), name: "400 m swim TT", value: 372, unit: "s" },
+      { userId, date: today, name: "400 m swim TT", value: 365, unit: "s" },
+      { userId, goalId: g!.id, date: today, name: "Kick 100 m", value: 110, unit: "s" },
+    ]);
     await db.insert(trainingSessions).values({ userId, date: today, sport: "yoga", durationS: 1200 });
     await db.insert(strengthSets).values([
       { userId, sessionId: s1!.id, exercise: "back squat", setIndex: 0, reps: 8, weightKg: 95 },
@@ -58,7 +65,7 @@ describe.skipIf(!url)("dashboard endpoints (needs TEST_DATABASE_URL)", () => {
     await db.insert(meals).values({ userId, eatenAt: new Date(), date: today, name: "lunch", description: "beef and sweet potato", kcal: 650, proteinG: 42, carbsG: 55, fatG: 27 });
     await db.insert(healthDays).values([
       { userId, date: addDays(today, -1), hrvMs: 82, restingHr: 52, sleepS: 22500, weightKg: 83 },
-      { userId, date: today, hrvMs: 46, restingHr: 54, sleepS: 14340, raw: { readiness_note: "Poor – time to recharge" } },
+      { userId, date: today, hrvMs: 46, restingHr: 54, sleepS: 14340, raw: { readiness_note: "Poor – time to recharge", hrv_baseline_low: 65, hrv_baseline_high: 117 } },
     ]);
   });
   afterAll(async () => {
@@ -103,6 +110,57 @@ describe.skipIf(!url)("dashboard endpoints (needs TEST_DATABASE_URL)", () => {
     expect(d.avg7.hrv).toBe(64);
     expect(d.latest.weightKg.value).toBe(83);
     expect(d.readinessNote).toBe("Poor – time to recharge");
+  });
+
+  it("goals with their test results, and load and distance per week", async () => {
+    const d = await get("training");
+    const swim = d.goals.find((x: { title: string }) => x.title.startsWith("Swim"));
+    expect(swim.results.map((r: { name: string }) => r.name).sort()).toEqual(["400 m swim TT", "Kick 100 m"]);
+    const tt = swim.results.find((r: { name: string }) => r.name === "400 m swim TT");
+    expect(tt).toMatchObject({ count: 2, first: { value: 372 }, latest: { value: 365 } });
+    expect(d.goals.find((x: { title: string }) => x.title === "Build strength").results).toEqual([]);
+    expect(d.loadWeeks.at(-1)).toEqual({ start: weekStart(today), load: 107, km: 2 });
+  });
+
+  it("strength volume per week", async () => {
+    const d = await get("strength");
+    expect(d.volume).toHaveLength(8);
+    expect(d.volume.at(-1)).toMatchObject({ kg: 1600, sets: 3 });
+  });
+
+  it("diet: usual meals, and meals of an earlier day", async () => {
+    const d = await get("diet");
+    expect(d.usual[0]).toMatchObject({ description: "beef and sweet potato", kcal: 650 }); // recent, everyday size
+    const y = (await app.inject({ url: `/api/dashboard/diet?date=${addDays(today, -1)}`, headers: { cookie } })).json();
+    expect(y.date).toBe(addDays(today, -1));
+    expect(y.meals).toEqual([]);
+    expect(y.totals.kcal).toBe(0);
+  });
+
+  it("health: Garmin's normal HRV range", async () => {
+    expect((await get("health")).hrvBaseline).toEqual({ low: 65, high: 117 });
+  });
+
+  it("quick log: water, a usual meal and weight, each once, with receipts and undo", async () => {
+    const q = (body: object) => app.inject({ method: "POST", url: "/api/quicklog", headers: { cookie }, payload: body }).then((r) => r.json());
+    const w = await q({ clientId: "tap-0001", kind: "water", ml: 250 });
+    expect(w.receipt).toBe("Logged water · 250 ml");
+    expect(await q({ clientId: "tap-0001", kind: "water", ml: 250 })).toEqual({ duplicate: true });
+    expect((await db.select().from(waterLogs)).map((x) => x.ml)).toEqual([250]);
+
+    const yesterdayNoon = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
+    await q({ clientId: "tap-0002", kind: "water", ml: 500, at: yesterdayNoon }); // tapped offline yesterday
+    expect((await db.select().from(waterLogs)).find((x) => x.ml === 500)!.date).toBe(addDays(today, -1)); // the day it was drunk
+
+    const usual = (await get("diet")).usual[0];
+    const m = await q({ clientId: "tap-0003", kind: "meal", mealId: usual.mealId });
+    expect(m.receipt).toMatch(/^Logged lunch · 650 kcal/);
+    const k = await q({ clientId: "tap-0004", kind: "weight", kg: 82.6 });
+    expect(k.receipt).toBe("Logged · 82.6 kg");
+    const receipts = await db.select().from(messages).where(eq(messages.toolName, "quicklog"));
+    expect(receipts).toHaveLength(4);
+    await app.inject({ method: "POST", url: "/api/chat/undo", headers: { cookie }, payload: { auditId: k.auditId } });
+    expect((await db.select().from(healthDays).where(eq(healthDays.date, today)))[0]!.weightKg).toBeNull();
   });
 
   it("needs sign-in", async () => {

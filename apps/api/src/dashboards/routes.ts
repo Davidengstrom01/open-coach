@@ -71,10 +71,33 @@ export async function dashboardRoutes(app: FastifyInstance, deps: { db: Db }) {
     const byTest = new Map<string, { date: string; value: number; unit: string }[]>();
     for (const r of testRows) byTest.set(r.name, [...(byTest.get(r.name) ?? []), { date: r.date, value: Number(r.value), unit: r.unit }]);
 
+    // Load and distance per week, from Garmin's training load where the watch recorded it.
+    const loadWeeks = weeks.map((w) => {
+      const inWeek = sessions.filter((s) => weekStart(s.date) === w.start);
+      return {
+        start: w.start,
+        load: Math.round(inWeek.reduce((a, s) => a + (s.trainingLoad ?? 0), 0)),
+        km: Math.round(inWeek.reduce((a, s) => a + (s.distanceM ?? 0), 0) / 100) / 10,
+      };
+    });
+
+    /**
+     * A goal's results: tests logged with its id, or whose name shares its first three words with
+     * one of the goal's test names ("400 m swim TT" ~ "400 m swim time trial (m:ss)").
+     */
+    const words = (x: string) => x.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().split(" ").slice(0, 3).join(" ");
+    const goalTests = (g: (typeof activeGoals)[number]) => {
+      const keys = ((g.tests as string[]) ?? []).map(words);
+      return [...byTest.entries()]
+        .filter(([name]) => testRows.some((r) => r.name === name && r.goalId === g.id) || keys.includes(words(name)))
+        .map(([name, history]) => ({ name, latest: history.at(-1)!, first: history[0]!, count: history.length }));
+    };
+
     const thisWeek = sessions.filter((s) => s.date >= monday);
     return {
       today: t,
-      goals: activeGoals.map((g) => ({ id: g.id, title: g.title, deadline: g.deadline })),
+      goals: activeGoals.map((g) => ({ id: g.id, title: g.title, deadline: g.deadline, tests: (g.tests as string[]) ?? [], metrics: (g.metrics as string[]) ?? [], results: goalTests(g) })),
+      loadWeeks,
       week: { sessions: thisWeek.length, minutes: Math.round(thisWeek.reduce((a, s) => a + (s.durationS ?? 0), 0) / 60), plannedLeft: planned.filter((p) => p.date >= t && p.date <= addDays(monday, 6) && p.status === "planned" && p.sport !== "rest").length, days },
       upcoming: planned.filter((p) => p.date >= t).map((p) => ({ id: p.id, date: p.date, sport: p.sport, title: p.title, purpose: p.purpose, status: p.status, details: (p.details as { description?: string })?.description ?? null, reason: (p.details as { change_reason?: string })?.change_reason ?? null })),
       weeks,
@@ -122,6 +145,17 @@ export async function dashboardRoutes(app: FastifyInstance, deps: { db: Db }) {
       lifts.set(r.exercise, l);
     }
 
+    // Volume (reps × kg) per week, last 8 weeks.
+    const monday = weekStart(t);
+    const volume = Array.from({ length: 8 }, (_, i) => ({ start: addDays(monday, -7 * (7 - i)), kg: 0, sets: 0 }));
+    for (const r of rows) {
+      if (r.isWarmup) continue;
+      const w = volume.find((v) => v.start === weekStart(r.date));
+      if (!w) continue;
+      w.sets++;
+      w.kg += (r.reps ?? 0) * (num(r.weightKg) ?? 0);
+    }
+
     const lastSessionId = rows.at(-1)?.sessionId;
     const last = rows.filter((r) => r.sessionId === lastSessionId);
     const grouped: { exercise: string; sets: { reps: number | null; weightKg: number | null }[] }[] = [];
@@ -142,12 +176,17 @@ export async function dashboardRoutes(app: FastifyInstance, deps: { db: Db }) {
         }))
         .sort((a, b) => (b.e1rm ?? 0) - (a.e1rm ?? 0) || b.sets - a.sets),
       lastSession: last.length ? { date: last[0]!.date, title: last[0]!.title, exercises: grouped } : null,
+      volume: volume.map((v) => ({ start: v.start, kg: Math.round(v.kg), sets: v.sets })),
     };
   });
 
-  app.get("/api/dashboard/diet", { preHandler: requireUser }, async (req) => {
+  app.get<{ Querystring: { date?: string } }>(
+    "/api/dashboard/diet",
+    { preHandler: requireUser, schema: { querystring: { type: "object", properties: { date: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" } } } } },
+    async (req) => {
     const u = req.user!.id;
     const t = today(req);
+    const day = req.query.date && req.query.date <= t ? req.query.date : t;
     const from = addDays(t, -13);
     const [mealRows, water, target, active] = await Promise.all([
       db.select().from(meals).where(and(eq(meals.userId, u), gte(meals.date, from))).orderBy(asc(meals.eatenAt)),
@@ -167,17 +206,38 @@ export async function dashboardRoutes(app: FastifyInstance, deps: { db: Db }) {
         logged: m.length > 0,
       };
     });
-    const todays = mealRows.filter((r) => r.date === t);
+    const dayMeals = day >= from ? mealRows.filter((r) => r.date === day) : await db.select().from(meals).where(and(eq(meals.userId, u), eq(meals.date, day))).orderBy(asc(meals.eatenAt));
+    const todays = dayMeals;
+    const dayWater = day >= from ? water.filter((w) => w.date === day).reduce((a, w) => a + w.ml, 0) : (await db.select().from(waterLogs).where(and(eq(waterLogs.userId, u), eq(waterLogs.date, day)))).reduce((a, w) => a + w.ml, 0);
+
+    // Usual meals: the most repeated descriptions of the last 60 days, for one-tap logging.
+    const recent = await db.select().from(meals).where(and(eq(meals.userId, u), gte(meals.date, addDays(t, -60)))).orderBy(desc(meals.eatenAt)).limit(400);
+    const counts = new Map<string, { n: number; m: (typeof recent)[number] }>();
+    for (const m of recent) {
+      const key = m.description.trim().toLowerCase();
+      const c = counts.get(key);
+      counts.set(key, { n: (c?.n ?? 0) + 1, m: c?.m ?? m });
+    }
+    // Meals eaten at least twice first; then recent everyday-size meals (no one-off feasts).
+    const all = [...counts.values()].filter((c) => c.m.kcal != null);
+    const repeated = all.filter((c) => c.n >= 2).sort((a, b) => b.n - a.n || b.m.eatenAt.getTime() - a.m.eatenAt.getTime());
+    const recentNormal = all.filter((c) => c.n < 2 && (c.m.kcal ?? 0) <= 1200).sort((a, b) => b.m.eatenAt.getTime() - a.m.eatenAt.getTime());
+    const usual = [...repeated, ...recentNormal]
+      .slice(0, 6)
+      .map((c) => ({ mealId: c.m.id, name: c.m.name, description: c.m.description, kcal: c.m.kcal, proteinG: num(c.m.proteinG), times: c.n }));
     const sum = (k: "proteinG" | "carbsG" | "fatG") => Math.round(todays.reduce((a, r) => a + (num(r[k]) ?? 0), 0));
     const tg = target[0];
     return {
       today: t,
       targets: tg ? { kcal: tg.kcal, proteinG: tg.proteinG, carbsG: tg.carbsG, fatG: tg.fatG, waterMl: tg.waterMl } : null,
-      totals: { kcal: days.at(-1)!.kcal, proteinG: sum("proteinG"), carbsG: sum("carbsG"), fatG: sum("fatG"), waterMl: days.at(-1)!.waterMl },
+      date: day,
+      totals: { kcal: todays.reduce((a, r) => a + (r.kcal ?? 0), 0), proteinG: sum("proteinG"), carbsG: sum("carbsG"), fatG: sum("fatG"), waterMl: dayWater },
+      usual,
       meals: todays.map((r) => ({ id: r.id, at: r.eatenAt, name: r.name, description: r.description, kcal: r.kcal, proteinG: num(r.proteinG) })),
       days,
     };
-  });
+  },
+  );
 
   app.get("/api/dashboard/health", { preHandler: requireUser }, async (req) => {
     const u = req.user!.id;
@@ -199,7 +259,10 @@ export async function dashboardRoutes(app: FastifyInstance, deps: { db: Db }) {
       bodyBattery: series((r) => r.bodyBattery),
       readiness: series((r) => r.readiness),
       weightKg: series((r) => num(r.weightKg)),
+      steps: series((r) => r.steps),
     };
+    const withBaseline = [...rows].reverse().find((r) => (r.raw as { hrv_baseline_low?: number } | null)?.hrv_baseline_low != null);
+    const bl = withBaseline?.raw as { hrv_baseline_low?: number; hrv_baseline_high?: number } | undefined;
     const raw = rows.at(-1)?.raw as { readiness_note?: string } | null | undefined;
     return {
       today: t,
@@ -207,6 +270,7 @@ export async function dashboardRoutes(app: FastifyInstance, deps: { db: Db }) {
       latest: Object.fromEntries(Object.entries(out).map(([k, s]) => [k, latest(s)])),
       avg7: Object.fromEntries(Object.entries(out).map(([k, s]) => [k, avg7(s)])),
       readinessNote: rows.at(-1)?.date === t ? (raw?.readiness_note ?? null) : null,
+      hrvBaseline: bl?.hrv_baseline_low != null && bl.hrv_baseline_high != null ? { low: bl.hrv_baseline_low, high: bl.hrv_baseline_high } : null,
     };
   });
 }

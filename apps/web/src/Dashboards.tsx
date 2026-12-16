@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { api, errorText } from "./api.ts";
 import { BarChart, LineChart, Progress, sportColor, StackedWeeks } from "./charts.tsx";
+import { onQueueChange, pendingCount, quickLog } from "./quicklog.ts";
 
 export type Area = "training" | "strength" | "diet" | "health";
 
@@ -8,14 +9,18 @@ const shortDate = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString([]
 const weekday = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString([], { weekday: "narrow" });
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
-function useData<T>(area: Area) {
+function useData<T>(area: Area, query = "") {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [n, setN] = useState(0);
   useEffect(() => {
-    api<T>(`/api/dashboard/${area}`).then(setData, (e) => setError(errorText(e)));
-  }, [area]);
-  return { data, error };
+    api<T>(`/api/dashboard/${area}${query}`).then(setData, (e) => setError(errorText(e)));
+  }, [area, query, n]);
+  return { data, error, reload: () => setN((x) => x + 1) };
 }
+
+const mmss = (s: number) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}`;
+const showResult = (r: { value: number; unit: string }) => (r.unit === "s" ? mmss(r.value) : `${r.value} ${r.unit}`);
 
 const ASK: Record<Area, string> = {
   training: "About my training: ",
@@ -69,9 +74,17 @@ function Stat({ label, value, note }: { label: string; value: string; note?: str
 
 // ---------- Training ----------
 
+interface GoalResult {
+  name: string;
+  latest: { date: string; value: number; unit: string };
+  first: { date: string; value: number; unit: string };
+  count: number;
+}
+
 interface TrainingData {
   today: string;
-  goals: { id: string; title: string; deadline: string | null }[];
+  goals: { id: string; title: string; deadline: string | null; tests: string[]; metrics: string[]; results: GoalResult[] }[];
+  loadWeeks: { start: string; load: number; km: number }[];
   week: { sessions: number; minutes: number; plannedLeft: number; days: { date: string; done: { sport: string; title: string | null }[]; planned: { sport: string | null; title: string; status: string }[] }[] };
   upcoming: { id: string; date: string; sport: string | null; title: string; purpose: string | null; status: string; details: string | null; reason: string | null }[];
   weeks: { start: string; bySport: Record<string, number>; total: number }[];
@@ -91,6 +104,36 @@ function Training() {
             <Stat label="This week" value={`${d!.week.sessions} ${d!.week.sessions === 1 ? "session" : "sessions"}`} note={`${d!.week.minutes} min`} />
             <Stat label="Planned left" value={String(d!.week.plannedLeft)} note="this week" />
           </div>
+
+          {d!.goals.length > 0 && (
+            <section className="card">
+              <h2>Goals</h2>
+              <ul className="list">
+                {d!.goals.map((g) => {
+                  const untested = g.tests.filter((t) => !g.results.some((r) => t.toLowerCase().startsWith(r.name.toLowerCase().split(" ").slice(0, 3).join(" "))));
+                  return (
+                    <li key={g.id} className="goal">
+                      <strong>{g.title}</strong>
+                      {g.deadline && <span className="muted small"> · by {shortDate(g.deadline)}</span>}
+                      {g.results.map((r) => {
+                        const better = r.count > 1 && r.latest.value !== r.first.value;
+                        return (
+                          <div key={r.name} className="goal-result">
+                            <span>{r.name}</span>
+                            <span>
+                              <strong>{showResult(r.latest)}</strong>
+                              {better ? <span className="muted"> (from {showResult(r.first)})</span> : null}
+                            </span>
+                          </div>
+                        );
+                      })}
+                      {untested.length > 0 && <p className="muted small">Not tested yet: {untested.join(" · ")}</p>}
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          )}
 
           <section className="card">
             <h2>This week</h2>
@@ -137,6 +180,13 @@ function Training() {
           )}
 
           <StackedWeeks weeks={d!.weeks} sports={d!.sports} />
+
+          {d!.loadWeeks.some((w) => w.load > 0) && (
+            <BarChart title="Training load per week" points={d!.loadWeeks.map((w) => ({ date: w.start, value: w.load }))} unit="load" weekly note="Garmin's training load, summed per week" />
+          )}
+          {d!.loadWeeks.some((w) => w.km > 0) && (
+            <BarChart title="Distance per week" points={d!.loadWeeks.map((w) => ({ date: w.start, value: w.km }))} unit="km" weekly digits={1} note="All sports with a distance" />
+          )}
 
           <section className="card">
             <h2>Recent sessions</h2>
@@ -190,6 +240,7 @@ function Training() {
 interface StrengthData {
   lifts: { exercise: string; best: { weightKg: number; reps: number; date: string } | null; e1rm: number | null; change4w: number | null; sets: number; history: { date: string; value: number }[] }[];
   lastSession: { date: string; title: string | null; exercises: { exercise: string; sets: { reps: number | null; weightKg: number | null }[] }[] } | null;
+  volume: { start: string; kg: number; sets: number }[];
 }
 
 function Strength() {
@@ -252,6 +303,10 @@ function Strength() {
               )}
             </section>
 
+            {d!.volume.some((v) => v.kg > 0) && (
+              <BarChart title="Volume per week" points={d!.volume.map((v) => ({ date: v.start, value: v.kg }))} unit="kg" weekly note="Reps × weight, all lifts, warm-ups left out" />
+            )}
+
             {d!.lastSession && (
               <section className="card">
                 <h2>Last session · {shortDate(d!.lastSession.date)}</h2>
@@ -284,25 +339,77 @@ function summarizeSets(sets: { reps: number | null; weightKg: number | null }[])
 
 interface DietData {
   today: string;
+  date: string;
+  usual: { mealId: string; name: string | null; description: string; kcal: number | null; proteinG: number | null; times: number }[];
   targets: { kcal: number | null; proteinG: number | null; carbsG: number | null; fatG: number | null; waterMl: number | null } | null;
   totals: { kcal: number; proteinG: number; carbsG: number; fatG: number; waterMl: number };
   meals: { id: string; at: string; name: string | null; description: string; kcal: number | null; proteinG: number | null }[];
   days: { date: string; kcal: number; proteinG: number; waterMl: number; activeKcal: number | null; logged: boolean }[];
 }
 
+function QuickLog({ usual, onLogged }: { usual: DietData["usual"]; onLogged: () => void }) {
+  const [pending, setPending] = useState(pendingCount());
+  const [note, setNote] = useState<string | null>(null);
+  useEffect(() => onQueueChange(() => setPending(pendingCount())), []);
+  const tap = async (draft: Parameters<typeof quickLog>[0], label: string) => {
+    const sent = await quickLog(draft);
+    setNote(sent ? `Logged ${label}` : `Saved ${label}; it's sent when you're back online`);
+    if (sent) onLogged();
+  };
+  return (
+    <section className="card">
+      <h2>Quick log</h2>
+      <div className="chips">
+        <button className="chip" onClick={() => void tap({ kind: "water", ml: 250 }, "250 ml water")}>+ 250 ml water</button>
+        <button className="chip" onClick={() => void tap({ kind: "water", ml: 500 }, "500 ml water")}>+ 500 ml water</button>
+      </div>
+      {usual.length > 0 && (
+        <>
+          <p className="muted small">Your usual meals</p>
+          <div className="chips">
+            {usual.map((m) => (
+              <button key={m.mealId} className="chip usual" onClick={() => void tap({ kind: "meal", mealId: m.mealId }, m.name ?? "meal")} title={m.description}>
+                {m.description.length > 34 ? `${m.description.slice(0, 32)}…` : m.description}
+                {m.kcal != null && <span className="muted"> · {m.kcal}</span>}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+      {(note || pending > 0) && <p className="muted small">{note}{pending > 0 ? ` · ${pending} waiting to send` : ""}</p>}
+    </section>
+  );
+}
+
 function Diet() {
-  const { data: d, error } = useData<DietData>("diet");
+  const [day, setDay] = useState<string | null>(null);
+  const { data: d, error, reload } = useData<DietData>("diet", day ? `?date=${day}` : "");
   return (
     <Loading error={error} ready={!!d}>
       {() => {
         const t = d!.targets;
+        const isToday = d!.date === d!.today;
         const left = t?.kcal ? t.kcal - d!.totals.kcal : null;
+        const step = (n: number) => {
+          const x = new Date(`${d!.date}T12:00:00Z`);
+          x.setUTCDate(x.getUTCDate() + n);
+          const next = x.toISOString().slice(0, 10);
+          setDay(next >= d!.today ? null : next);
+        };
         return (
           <>
+            <div className="day-nav">
+              <button className="icon" aria-label="Previous day" onClick={() => step(-1)}>‹</button>
+              <strong>{isToday ? "Today" : shortDate(d!.date)}</strong>
+              <button className="icon" aria-label="Next day" onClick={() => step(1)} disabled={isToday}>›</button>
+            </div>
+
+            {isToday && <QuickLog usual={d!.usual} onLogged={reload} />}
+
             <section className="card">
               <div className="row">
-                <h2>Today</h2>
-                {left != null && <span className="muted">{left >= 0 ? `${left.toLocaleString()} kcal left` : `${(-left).toLocaleString()} kcal over`}</span>}
+                <h2>{isToday ? "Today" : "That day"}</h2>
+                {left != null && <span className="muted">{left >= 0 ? `${left.toLocaleString()} kcal ${isToday ? "left" : "under"}` : `${(-left).toLocaleString()} kcal over`}</span>}
               </div>
               <Progress label="Calories" value={d!.totals.kcal} target={t?.kcal ?? null} unit="kcal" />
               <Progress label="Protein" value={d!.totals.proteinG} target={t?.proteinG ?? null} unit="g" />
@@ -312,7 +419,7 @@ function Diet() {
             </section>
 
             <section className="card">
-              <h2>Meals today</h2>
+              <h2>{isToday ? "Meals today" : "Meals"}</h2>
               {d!.meals.length ? (
                 <ul className="list">
                   {d!.meals.map((m) => (
@@ -326,7 +433,7 @@ function Diet() {
                   ))}
                 </ul>
               ) : (
-                <p className="muted">Nothing logged yet today. Tell the coach what you eat, or send a photo.</p>
+                <p className="muted">{isToday ? "Nothing logged yet today. Tap a usual meal above, or tell the coach what you eat." : "Nothing logged that day."}</p>
               )}
             </section>
 
@@ -338,6 +445,7 @@ function Diet() {
               note="Last 14 days; gaps: nothing logged"
             />
             <BarChart title="Protein per day" points={d!.days.map((x) => ({ date: x.date, value: x.proteinG, missing: !x.logged }))} unit="g" target={t?.proteinG} />
+            <BarChart title="Water per day" points={d!.days.map((x) => ({ date: x.date, value: x.waterMl, missing: x.waterMl === 0 }))} unit="ml" target={t?.waterMl} />
           </>
         );
       }}
@@ -350,14 +458,41 @@ function Diet() {
 type S = { date: string; value: number }[];
 interface HealthData {
   today: string;
-  series: { hrv: S; restingHr: S; sleepH: S; sleepScore: S; bodyBattery: S; readiness: S; weightKg: S };
+  hrvBaseline: { low: number; high: number } | null;
+  series: { hrv: S; restingHr: S; sleepH: S; sleepScore: S; bodyBattery: S; readiness: S; weightKg: S; steps: S };
   latest: Record<string, { date: string; value: number } | null>;
   avg7: Record<string, number | null>;
   readinessNote: string | null;
 }
 
+function WeightEntry({ onLogged }: { onLogged: () => void }) {
+  const [kg, setKg] = useState("");
+  const [note, setNote] = useState<string | null>(null);
+  return (
+    <form
+      className="card weight-entry"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        const v = Number(kg.replace(",", "."));
+        if (!(v >= 20 && v <= 400)) return setNote("Enter your weight in kg, e.g. 82.6");
+        const sent = await quickLog({ kind: "weight", kg: v });
+        setKg("");
+        setNote(sent ? `Logged ${v} kg` : `Saved ${v} kg; it's sent when you're back online`);
+        if (sent) onLogged();
+      }}
+    >
+      <label>
+        Weigh-in (kg)
+        <input inputMode="decimal" value={kg} onChange={(e) => setKg(e.target.value)} placeholder="82.6" />
+      </label>
+      <button disabled={!kg.trim()}>Save</button>
+      {note && <p className="muted small">{note}</p>}
+    </form>
+  );
+}
+
 function Health() {
-  const { data: d, error } = useData<HealthData>("health");
+  const { data: d, error, reload } = useData<HealthData>("health");
   return (
     <Loading error={error} ready={!!d}>
       {() => {
@@ -375,10 +510,14 @@ function Health() {
               <Stat label="Weight" value={L.weightKg ? `${v("weightKg", 1)} kg` : "–"} note={L.weightKg ? shortDate(L.weightKg.date) : null} />
               <Stat label="Body Battery" value={v("bodyBattery")} note="at wake" />
             </div>
-            <LineChart title="HRV overnight" points={d!.series.hrv} unit="ms" avg={A.hrv} note="Last 30 days" />
+            <WeightEntry onLogged={reload} />
+            <LineChart title="HRV overnight" points={d!.series.hrv} unit="ms" avg={A.hrv} band={d!.hrvBaseline} bandLabel="Garmin's normal range" note="Last 30 days" />
+            <LineChart title="Training readiness" points={d!.series.readiness} unit="" avg={A.readiness} />
+            <LineChart title="Body Battery at wake" points={d!.series.bodyBattery} unit="" avg={A.bodyBattery} />
             <LineChart title="Resting heart rate" points={d!.series.restingHr} unit="bpm" avg={A.restingHr} />
             <LineChart title="Sleep" points={d!.series.sleepH} unit="h" digits={1} avg={A.sleepH} />
             <LineChart title="Weight" points={d!.series.weightKg} unit="kg" digits={1} />
+            <BarChart title="Steps" points={d!.series.steps} unit="steps" />
           </>
         );
       }}

@@ -348,9 +348,11 @@ export const TOOLS: ToolDef[] = [
   {
     name: "log_water",
     description: "Log water the user drank.",
-    input_schema: { type: "object", required: ["ml"], properties: { ml: num("Millilitres", { minimum: 1, maximum: 5000 }) }, additionalProperties: false },
+    input_schema: { type: "object", required: ["ml"], properties: { ml: num("Millilitres", { minimum: 1, maximum: 5000 }), at: str("When, as ISO 8601 date-time; omit for now", { format: "date-time" }) }, additionalProperties: false },
     run: async (ctx, i) => {
-      const [row] = await ctx.db.insert(waterLogs).values({ userId: ctx.userId, date: ctx.today, ml: Math.round(i.ml) }).returning();
+      const at = i.at ? new Date(i.at) : new Date();
+      const date = new Intl.DateTimeFormat("en-CA", { timeZone: ctx.tz }).format(at);
+      const [row] = await ctx.db.insert(waterLogs).values({ userId: ctx.userId, at, date, ml: Math.round(i.ml) }).returning();
       const auditId = await recordWrite(ctx.db, { userId: ctx.userId, tool: "log_water", table: "water_logs", action: "create", before: null, after: row! });
       return { result: { logged: true }, receipt: `Logged water · ${Math.round(i.ml)} ml`, auditId };
     },
