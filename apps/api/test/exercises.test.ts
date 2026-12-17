@@ -137,19 +137,13 @@ describe.skipIf(!url)("exercise library (needs TEST_DATABASE_URL)", () => {
     expect(c.system.facts).toContain("  - Romanian deadlift: 3 × 8–10 at 70 kg · rest 2:00 (next: +2.5 kg when all 3 sets reach 10 reps)");
   });
 
-  it("shows an exercise page and takes the user's own target", async () => {
+  it("shows an exercise page", async () => {
     const [sq] = await db.select().from(exercises).where(eq(exercises.key, "back squat"));
     const page = (await app.inject({ url: `/api/exercises/${sq!.id}`, headers: { cookie } })).json();
     expect(page.target.text).toBe("4 × 5 at 100 kg");
     expect(page.best).toMatchObject({ kg: 100, reps: 8, date: "2026-12-14" });
     expect(page.e1rm.at(-1).value).toBe(116.7);
     expect(page.targetHistory).toEqual([]); // the automatic raise was undone above
-    const put = await app.inject({ method: "PUT", url: `/api/exercises/${sq!.id}/target`, headers: { cookie }, payload: { sets: 5, repsMin: 3, repsMax: 5, weightKg: 105, restS: 180, stepKg: 2.5 } });
-    expect(put.json()).toEqual({ text: "5 × 3–5 at 105 kg · rest 3:00", next: "+2.5 kg when all 5 sets reach 5 reps" });
-    const after = (await app.inject({ url: `/api/exercises/${sq!.id}`, headers: { cookie } })).json();
-    expect(after.target).toMatchObject({ setBy: "user", reason: "Changed by you" });
-    expect(after.targetHistory.map((h: { setBy: string }) => h.setBy)).toEqual(["seed"]);
-    expect((await app.inject({ method: "PUT", url: `/api/exercises/${sq!.id}/target`, headers: { cookie }, payload: { sets: 5, repsMin: 6, repsMax: 5, weightKg: 1, restS: null, stepKg: null } })).statusCode).toBe(400);
     expect((await app.inject({ url: "/api/exercises/nope", headers: { cookie } })).statusCode).toBe(404);
   });
 });

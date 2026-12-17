@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState } from "react";
 import { api, errorText } from "./api.ts";
 import { LineChart } from "./charts.tsx";
 
@@ -75,48 +75,9 @@ export function ExerciseList({ onOpen }: { onOpen: (id: string) => void }) {
   );
 }
 
-function TargetForm({ id, t, onDone }: { id: string; t: Target | null; onDone: () => void }) {
-  const s = (v: number | null | undefined) => (v == null ? "" : String(v));
-  const [f, setF] = useState({ sets: s(t?.sets), repsMin: s(t?.repsMin), repsMax: s(t?.repsMax), weightKg: s(t?.weightKg), restS: s(t?.restS), stepKg: s(t?.stepKg) });
-  const [msg, setMsg] = useState<string | null>(null);
-  const num = (v: string) => (v.trim() === "" ? null : Number(v.replace(",", ".")));
-  const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
-  const save = async (e: FormEvent) => {
-    e.preventDefault();
-    setMsg(null);
-    try {
-      await api(`/api/exercises/${id}/target`, { sets: num(f.sets), repsMin: num(f.repsMin), repsMax: num(f.repsMax) ?? num(f.repsMin), weightKg: num(f.weightKg), restS: num(f.restS), stepKg: num(f.stepKg) }, "PUT");
-      onDone();
-    } catch (err) {
-      setMsg(errorText(err));
-    }
-  };
-  return (
-    <form className="form" onSubmit={save}>
-      <div className="form-row three">
-        <label>Sets<input inputMode="numeric" value={f.sets} onChange={set("sets")} /></label>
-        <label>Reps from<input inputMode="numeric" value={f.repsMin} onChange={set("repsMin")} /></label>
-        <label>to<input inputMode="numeric" value={f.repsMax} onChange={set("repsMax")} /></label>
-      </div>
-      <div className="form-row three">
-        <label>Weight kg<input inputMode="decimal" value={f.weightKg} onChange={set("weightKg")} /></label>
-        <label>Rest s<input inputMode="numeric" value={f.restS} onChange={set("restS")} /></label>
-        <label>Step kg<input inputMode="decimal" value={f.stepKg} onChange={set("stepKg")} placeholder="none" /></label>
-      </div>
-      <p className="muted small">Step: the weight goes up by this much once every set reaches the top of the range. Leave it empty for no automatic raise.</p>
-      {msg && <p className="error">{msg}</p>}
-      <div className="row">
-        <button type="submit">Save target</button>
-        <button type="button" className="secondary" onClick={onDone}>Cancel</button>
-      </div>
-    </form>
-  );
-}
-
 export function ExercisePage({ id, onBack, onAsk }: { id: string; onBack: () => void; onAsk: (draft: string) => void }) {
   const [d, setD] = useState<Detail | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [editing, setEditing] = useState(false);
   const load = () => api<Detail>(`/api/exercises/${id}`).then(setD, (e) => setError(errorText(e)));
   useEffect(() => {
     void load();
@@ -132,9 +93,7 @@ export function ExercisePage({ id, onBack, onAsk }: { id: string; onBack: () => 
           <h2>{d.name}</h2>
           <p className="muted small">{[cap(d.category), d.equipment, d.focus].filter(Boolean).join(" · ")}{d.aliases.length ? ` · also ${d.aliases.join(", ")}` : ""}</p>
         </div>
-        {editing ? (
-          <TargetForm id={d.id} t={t} onDone={() => { setEditing(false); void load(); }} />
-        ) : t ? (
+        {t ? (
           <div className="target-card">
             <span className="muted small">Current target</span>
             <strong className="target-text">{t.text}</strong>
@@ -144,12 +103,7 @@ export function ExercisePage({ id, onBack, onAsk }: { id: string; onBack: () => 
         ) : (
           <p>No target yet.</p>
         )}
-        {!editing && (
-          <div className="row">
-            <button className="secondary" onClick={() => setEditing(true)}>{t ? "Change target" : "Set a target"}</button>
-            <button className="secondary" onClick={() => onAsk(`About ${d.name}: what should my next target be? `)}>Ask the coach</button>
-          </div>
-        )}
+        <button className="secondary" onClick={() => onAsk(`About ${d.name}: `)}>{t ? "Ask the coach to change it" : "Ask the coach for a target"}</button>
         {d.cues && (
           <div>
             <h3 className="small-head">How to</h3>

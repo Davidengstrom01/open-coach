@@ -128,9 +128,7 @@ describe.skipIf(!url)("dashboard endpoints (needs TEST_DATABASE_URL)", () => {
     expect(d.volume.at(-1)).toMatchObject({ kg: 1600, sets: 3 });
   });
 
-  it("diet: usual meals, and meals of an earlier day", async () => {
-    const d = await get("diet");
-    expect(d.usual[0]).toMatchObject({ description: "beef and sweet potato", kcal: 650 }); // recent, everyday size
+  it("diet: meals of an earlier day", async () => {
     const y = (await app.inject({ url: `/api/dashboard/diet?date=${addDays(today, -1)}`, headers: { cookie } })).json();
     expect(y.date).toBe(addDays(today, -1));
     expect(y.meals).toEqual([]);
@@ -141,26 +139,16 @@ describe.skipIf(!url)("dashboard endpoints (needs TEST_DATABASE_URL)", () => {
     expect((await get("health")).hrvBaseline).toEqual({ low: 65, high: 117 });
   });
 
-  it("quick log: water, a usual meal and weight, each once, with receipts and undo", async () => {
-    const q = (body: object) => app.inject({ method: "POST", url: "/api/quicklog", headers: { cookie }, payload: body }).then((r) => r.json());
-    const w = await q({ clientId: "tap-0001", kind: "water", ml: 250 });
-    expect(w.receipt).toBe("Logged water · 250 ml");
-    expect(await q({ clientId: "tap-0001", kind: "water", ml: 250 })).toEqual({ duplicate: true });
-    expect((await db.select().from(waterLogs)).map((x) => x.ml)).toEqual([250]);
-
-    const yesterdayNoon = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
-    await q({ clientId: "tap-0002", kind: "water", ml: 500, at: yesterdayNoon }); // tapped offline yesterday
-    expect((await db.select().from(waterLogs)).find((x) => x.ml === 500)!.date).toBe(addDays(today, -1)); // the day it was drunk
-
-    const usual = (await get("diet")).usual[0];
-    const m = await q({ clientId: "tap-0003", kind: "meal", mealId: usual.mealId });
-    expect(m.receipt).toMatch(/^Logged lunch · 650 kcal/);
-    const k = await q({ clientId: "tap-0004", kind: "weight", kg: 82.6 });
-    expect(k.receipt).toBe("Logged · 82.6 kg");
-    const receipts = await db.select().from(messages).where(eq(messages.toolName, "quicklog"));
-    expect(receipts).toHaveLength(4);
-    await app.inject({ method: "POST", url: "/api/chat/undo", headers: { cookie }, payload: { auditId: k.auditId } });
-    expect((await db.select().from(healthDays).where(eq(healthDays.date, today)))[0]!.weightKg).toBeNull();
+  it("takes no data outside the chat: the manual-entry endpoints are gone", async () => {
+    for (const [method, url] of [
+      ["POST", "/api/quicklog"],
+      ["POST", "/api/events"],
+      ["PUT", "/api/events/00000000-0000-0000-0000-000000000000"],
+      ["DELETE", "/api/events/00000000-0000-0000-0000-000000000000"],
+      ["PUT", "/api/exercises/00000000-0000-0000-0000-000000000000/target"],
+    ] as const) {
+      expect((await app.inject({ method, url, headers: { cookie }, payload: {} })).statusCode, `${method} ${url}`).toBe(404);
+    }
   });
 
   it("needs sign-in", async () => {

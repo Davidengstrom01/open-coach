@@ -11,6 +11,8 @@ Dashboards above the chat show your progress.
 
 ## What it does
 
+- **Everything goes through the chat.** You tell the coach; it logs, plans and sets targets. The
+  dashboards only show; Settings is the only place you fill things in yourself.
 - **One chat, like texting your coach.** Tell it what you ate or how a session went; it logs it and
   shows a receipt with Undo. Configure it by asking: "move my evening check-in to 21:30".
 - **Any sport.** Running, swimming, strength, swimrun, cycling: goals, plans and tests are yours to set.
@@ -28,7 +30,6 @@ Dashboards above the chat show your progress.
   - **Meal photos:** snap a meal or a nutrition label and the coach logs it.
   - **Food lookup:** calories and macros come from [Livsmedelsverket's](https://www.livsmedelsverket.se/en/about-us/open-data/food-composition-data/)
     food database (about 2,600 foods), downloaded to your server so lookups stay private.
-  - **Quick log:** water and your usual meals in one tap, even without signal.
 - **Exercise library.** Every exercise the coach recommends, and everything you log, with how-to cues,
   a current target (sets, reps, weight, rest) and your history. When every set reaches the target,
   the weight goes up by itself, with a receipt and Undo; the coach plans and sends watch workouts
@@ -40,8 +41,8 @@ Dashboards above the chat show your progress.
   private subscription link, updated as the plan changes.
 - **Goals dashboard.** Every measurable goal (a test time, body weight, an estimated 1RM or weekly
   volume) gets a progress card: start, now, target, how far along you are against the pace needed
-  to reach it by the deadline, and a chart with the target line. Add and edit races, competitions
-  and other events with their dates right there; the season plan sits alongside.
+  to reach it by the deadline, and a chart with the target line. Races, competitions and other
+  events you tell the coach about show with their countdowns; the season plan sits alongside.
 - **Dashboards.** Training (week, load, weekly review), Strength (estimated 1RM, volume), Diet
   (today against targets, 14-day trends) and Health (sleep, HRV against your normal range, weight).
 - **Your choice of AI.** Claude, Gemini (free tier), ChatGPT, or a local model with Ollama.

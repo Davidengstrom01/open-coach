@@ -3,8 +3,6 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { exercises, exerciseTargets, strengthSets, trainingSessions, type Db } from "@open-coach/db";
 import { currentTargets, exerciseHistory, nextStepText, targetText } from "./library.js";
 
-const n = (max: number) => ({ type: ["number", "null"], minimum: 0, maximum: max });
-
 export async function exerciseRoutes(app: FastifyInstance, deps: { db: Db }) {
   const { db } = deps;
   const requireUser = async (req: FastifyRequest, reply: FastifyReply) => {
@@ -52,49 +50,4 @@ export async function exerciseRoutes(app: FastifyInstance, deps: { db: Db }) {
       sessions: h.sessions.slice(0, 10),
     };
   });
-
-  /** The user changes a target by hand; it becomes the current one, and the coach sees it. */
-  app.put<{ Params: { id: string }; Body: { sets: number | null; repsMin: number | null; repsMax: number | null; weightKg: number | null; restS: number | null; stepKg: number | null } }>(
-    "/api/exercises/:id/target",
-    {
-      preHandler: requireUser,
-      schema: {
-        body: {
-          type: "object",
-          required: ["sets", "repsMin", "repsMax", "weightKg", "restS", "stepKg"],
-          properties: { sets: n(20), repsMin: n(200), repsMax: n(200), weightKg: n(1000), restS: n(1800), stepKg: n(20) },
-          additionalProperties: false,
-        },
-      },
-    },
-    async (req, reply) => {
-      const u = req.user!.id;
-      const [e] = await db.select().from(exercises).where(and(eq(exercises.id, req.params.id), eq(exercises.userId, u))).catch(() => []);
-      if (!e) return reply.code(404).send({ error: "not_found" });
-      const b = req.body;
-      if (b.repsMin != null && b.repsMax != null && b.repsMin > b.repsMax) return reply.code(400).send({ error: "bad_range" });
-      const [cur] = await db.select().from(exerciseTargets).where(eq(exerciseTargets.exerciseId, e.id)).orderBy(desc(exerciseTargets.createdAt)).limit(1);
-      const int = (v: number | null) => (v == null ? null : Math.round(v));
-      const [row] = await db
-        .insert(exerciseTargets)
-        .values({
-          userId: u,
-          exerciseId: e.id,
-          sets: int(b.sets),
-          repsMin: int(b.repsMin),
-          repsMax: int(b.repsMax ?? b.repsMin),
-          weightKg: b.weightKg,
-          restS: int(b.restS),
-          stepKg: b.stepKg || null,
-          durationS: cur?.durationS ?? null,
-          distanceM: cur?.distanceM ?? null,
-          load: cur?.load ?? null,
-          progression: cur?.progression ?? null,
-          reason: "Changed by you",
-          setBy: "user",
-        })
-        .returning();
-      return { text: targetText(row!), next: nextStepText(row!) };
-    },
-  );
 }

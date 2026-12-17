@@ -109,27 +109,15 @@ describe.skipIf(!url)("goals dashboard (needs TEST_DATABASE_URL)", () => {
     expect(c.system.facts).toMatch(/Feel good \(long-term\); not measurable yet/);
   });
 
-  it("adds, edits and deletes events from the dashboard", async () => {
+  it("shows events the coach saved, on the dashboard and the Goals tile", async () => {
     const [season] = await db.insert(seasons).values({ userId, name: "S", startsOn: today, endsOn: addDays(today, 200) }).returning();
-    expect((await app.inject({ method: "POST", url: "/api/events", payload: { name: "X", date: today } })).statusCode).toBe(401);
-    expect((await app.inject({ method: "POST", url: "/api/events", headers: { cookie }, payload: { name: "X", date: "soon" } })).statusCode).toBe(400);
-    const add = await app.inject({ method: "POST", url: "/api/events", headers: { cookie }, payload: { name: "Stockholm Marathon", date: addDays(today, 100), priority: "A", sport: "running", format: "42.2 km", target: "under 3:30" } });
-    const id = add.json().id;
-    const [row] = await db.select().from(events).where(eq(events.id, id));
+    const ctx = { db, userId, tz: "Europe/Stockholm", today };
+    await runTool(ctx, "set_event", { name: "Stockholm Marathon", date: addDays(today, 100), priority: "A", sport: "running", format: "42.2 km", target: "under 3:30" });
+    const [row] = await db.select().from(events);
     expect(row).toMatchObject({ seasonId: season!.id, priority: "A", status: "planned" });
-
-    const put = await app.inject({ method: "PUT", url: `/api/events/${id}`, headers: { cookie }, payload: { name: "Stockholm Marathon", date: addDays(today, 300), priority: "A", target: null } });
-    expect(put.statusCode).toBe(200);
-    const [moved] = await db.select().from(events).where(eq(events.id, id));
-    expect(moved).toMatchObject({ seasonId: null, target: null, sport: "running" }); // outside the season now
-
     const dash = (await app.inject({ url: "/api/dashboard/goals", headers: { cookie } })).json();
-    expect(dash.events[0]).toMatchObject({ name: "Stockholm Marathon", daysTo: 300 });
+    expect(dash.events[0]).toMatchObject({ name: "Stockholm Marathon", daysTo: 100, target: "under 3:30" });
     const tiles = (await app.inject({ url: "/api/today", headers: { cookie } })).json();
-    expect(tiles.goals).toMatchObject({ nextEvent: { name: "Stockholm Marathon", daysTo: 300 }, measured: 4 });
-
-    expect((await app.inject({ method: "DELETE", url: `/api/events/${id}`, headers: { cookie } })).statusCode).toBe(200);
-    expect((await app.inject({ method: "DELETE", url: `/api/events/${id}`, headers: { cookie } })).statusCode).toBe(404);
-    expect((await app.inject({ method: "DELETE", url: "/api/events/not-a-uuid", headers: { cookie } })).statusCode).toBe(404);
+    expect(tiles.goals).toMatchObject({ nextEvent: { name: "Stockholm Marathon", daysTo: 100 }, measured: 4 });
   });
 });

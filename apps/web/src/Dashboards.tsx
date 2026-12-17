@@ -1,7 +1,6 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { api, errorText } from "./api.ts";
 import { BarChart, LineChart, Progress, sportColor, StackedWeeks } from "./charts.tsx";
-import { onQueueChange, pendingCount, quickLog } from "./quicklog.ts";
 import { Session } from "./Session.tsx";
 import { ExerciseList, ExercisePage } from "./Exercises.tsx";
 
@@ -212,17 +211,17 @@ function Season({ s, events, today }: { s: SeasonData; events: EventItem[]; toda
   );
 }
 
-function Events({ events, past, onEdit }: { events: EventItem[]; past: EventItem[]; onEdit: (e: EventItem | null) => void }) {
+function Events({ events, past, onAsk }: { events: EventItem[]; past: EventItem[]; onAsk: (draft: string) => void }) {
   return (
     <section className="card">
       <div className="row">
         <h2>Events</h2>
-        <button className="link" onClick={() => onEdit(null)}>+ Add event</button>
+        <button className="link" onClick={() => onAsk("Add an event: ")}>+ Tell the coach</button>
       </div>
-      {!events.length && !past.length && <p>Add the races, competitions, matches or test days you're training for. The coach plans around them.</p>}
+      {!events.length && !past.length && <p>Tell the coach about the races, competitions, matches or test days you're training for. It plans around them.</p>}
       <ul className="list">
         {events.map((e) => (
-          <li key={e.id} className="event" role="button" tabIndex={0} onClick={() => onEdit(e)} onKeyDown={(k) => k.key === "Enter" && onEdit(e)}>
+          <li key={e.id} className="event" role="button" tabIndex={0} onClick={() => onAsk(`About ${e.name} on ${e.date}: `)} onKeyDown={(k) => k.key === "Enter" && onAsk(`About ${e.name} on ${e.date}: `)}>
             <span className={`prio p${e.priority}`} aria-label={`Priority ${e.priority}`}>{e.priority}</span>
             <span className="list-main">
               <strong>{e.name}</strong>
@@ -235,11 +234,11 @@ function Events({ events, past, onEdit }: { events: EventItem[]; past: EventItem
           </li>
         ))}
         {past.map((e) => (
-          <li key={e.id} className="event past" role="button" tabIndex={0} onClick={() => onEdit(e)} onKeyDown={(k) => k.key === "Enter" && onEdit(e)}>
+          <li key={e.id} className="event past" role="button" tabIndex={0} onClick={() => onAsk(`How ${e.name} went: `)} onKeyDown={(k) => k.key === "Enter" && onAsk(`How ${e.name} went: `)}>
             <span className={`prio p${e.priority}`} aria-label={`Priority ${e.priority}`}>{e.priority}</span>
             <span className="list-main">
               <strong>{e.name}</strong>
-              <span className="muted">{e.result ?? (e.status === "planned" ? "Tell the coach how it went" : e.status.toUpperCase())}</span>
+              <span className="muted">{e.result ?? (e.status === "planned" ? "Tap to tell the coach how it went" : e.status.toUpperCase())}</span>
             </span>
             <span className="list-value muted small">{shortDate(e.date)}</span>
           </li>
@@ -351,92 +350,8 @@ function GoalCard({ g, today, onAsk }: { g: GoalItem; today: string; onAsk: (dra
   );
 }
 
-function EventForm({ e, today, onDone }: { e: EventItem | null; today: string; onDone: () => void }) {
-  const [f, setF] = useState({
-    name: e?.name ?? "",
-    date: e?.date ?? "",
-    sport: e?.sport ?? "",
-    priority: e?.priority ?? "B",
-    format: e?.format ?? "",
-    location: e?.location ?? "",
-    target: e?.target ?? "",
-    result: e?.result ?? "",
-    status: e?.status ?? "planned",
-  });
-  const [msg, setMsg] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const set = (k: keyof typeof f) => (ev: { target: { value: string } }) => setF({ ...f, [k]: ev.target.value });
-  const past = f.date !== "" && f.date <= today;
-  const save = async (ev: FormEvent) => {
-    ev.preventDefault();
-    setBusy(true);
-    setMsg(null);
-    const blank = (v: string) => (v.trim() ? v.trim() : null);
-    const body = { name: f.name.trim(), date: f.date, sport: blank(f.sport), priority: f.priority, format: blank(f.format), location: blank(f.location), target: blank(f.target), result: blank(f.result), status: f.status };
-    try {
-      await api(e ? `/api/events/${e.id}` : "/api/events", body, e ? "PUT" : "POST");
-      onDone();
-    } catch (err) {
-      setMsg(errorText(err));
-    } finally {
-      setBusy(false);
-    }
-  };
-  const remove = async () => {
-    if (!e || !confirm(`Delete ${e.name}?`)) return;
-    await api(`/api/events/${e.id}`, undefined, "DELETE").then(onDone, (err) => setMsg(errorText(err)));
-  };
-  return (
-    <section className="card">
-      <h2>{e ? "Edit event" : "Add event"}</h2>
-      <form className="form" onSubmit={save}>
-        <label>Name<input required maxLength={120} value={f.name} onChange={set("name")} placeholder="e.g. Stockholm Marathon" /></label>
-        <div className="form-row">
-          <label>Date<input required type="date" value={f.date} onChange={set("date")} /></label>
-          <label>
-            Priority
-            <select value={f.priority} onChange={set("priority")}>
-              <option value="A">A · main target</option>
-              <option value="B">B · important</option>
-              <option value="C">C · tune-up</option>
-            </select>
-          </label>
-        </div>
-        <div className="form-row">
-          <label>Sport<input maxLength={60} value={f.sport} onChange={set("sport")} placeholder="e.g. running" /></label>
-          <label>Distance or format<input maxLength={120} value={f.format} onChange={set("format")} placeholder="e.g. 42.2 km" /></label>
-        </div>
-        <label>Target<input maxLength={120} value={f.target} onChange={set("target")} placeholder="e.g. under 3:30" /></label>
-        <label>Where<input maxLength={120} value={f.location} onChange={set("location")} /></label>
-        {(past || e?.result) && (
-          <div className="form-row">
-            <label>Result<input maxLength={120} value={f.result} onChange={set("result")} placeholder="e.g. 3:27:40" /></label>
-            <label>
-              Status
-              <select value={f.status} onChange={set("status")}>
-                <option value="planned">Planned</option>
-                <option value="done">Done</option>
-                <option value="dnf">DNF</option>
-                <option value="dns">DNS</option>
-                <option value="cancelled">Cancelled</option>
-              </select>
-            </label>
-          </div>
-        )}
-        {msg && <p className="error">{msg}</p>}
-        <div className="row">
-          <button type="submit" disabled={busy}>Save</button>
-          <button type="button" className="secondary" onClick={onDone}>Cancel</button>
-          {e && <button type="button" className="secondary danger" onClick={() => void remove()}>Delete</button>}
-        </div>
-      </form>
-    </section>
-  );
-}
-
 function Goals({ onAsk }: { onAsk: (draft: string) => void }) {
-  const { data: d, error, reload } = useData<GoalsData>("goals");
-  const [editing, setEditing] = useState<EventItem | null | undefined>(undefined);
+  const { data: d, error } = useData<GoalsData>("goals");
   return (
     <Loading error={error} ready={!!d}>
       {() => {
@@ -454,17 +369,13 @@ function Goals({ onAsk }: { onAsk: (draft: string) => void }) {
               </section>
             )}
             {rest.map((g) => <GoalCard key={g.id} g={g} today={d!.today} onAsk={onAsk} />)}
-            {editing !== undefined ? (
-              <EventForm e={editing} today={d!.today} onDone={() => { setEditing(undefined); reload(); }} />
-            ) : (
-              <Events events={d!.events} past={d!.pastEvents} onEdit={setEditing} />
-            )}
+            <Events events={d!.events} past={d!.pastEvents} onAsk={onAsk} />
             {d!.season ? (
               <Season s={d!.season} events={d!.events} today={d!.today} />
             ) : (
               <section className="card">
                 <h2>Season</h2>
-                <p>No season planned yet. Add an event, then ask the coach to plan the season around it.</p>
+                <p>No season planned yet. Tell the coach what you're training for, and it plans the season around it.</p>
                 <button className="secondary" onClick={() => onAsk("Plan my season around my events: ")}>Plan a season with the coach</button>
               </section>
             )}
@@ -744,45 +655,10 @@ function summarizeSets(sets: { reps: number | null; weightKg: number | null }[])
 interface DietData {
   today: string;
   date: string;
-  usual: { mealId: string; name: string | null; description: string; kcal: number | null; proteinG: number | null; times: number }[];
   targets: { kcal: number | null; proteinG: number | null; carbsG: number | null; fatG: number | null; waterMl: number | null } | null;
   totals: { kcal: number; proteinG: number; carbsG: number; fatG: number; waterMl: number };
   meals: { id: string; at: string; name: string | null; description: string; kcal: number | null; proteinG: number | null; nutritionSource: string | null }[];
   days: { date: string; kcal: number; proteinG: number; waterMl: number; activeKcal: number | null; logged: boolean }[];
-}
-
-function QuickLog({ usual, onLogged }: { usual: DietData["usual"]; onLogged: () => void }) {
-  const [pending, setPending] = useState(pendingCount());
-  const [note, setNote] = useState<string | null>(null);
-  useEffect(() => onQueueChange(() => setPending(pendingCount())), []);
-  const tap = async (draft: Parameters<typeof quickLog>[0], label: string) => {
-    const sent = await quickLog(draft);
-    setNote(sent ? `Logged ${label}` : `Saved ${label}; it's sent when you're back online`);
-    if (sent) onLogged();
-  };
-  return (
-    <section className="card">
-      <h2>Quick log</h2>
-      <div className="chips">
-        <button className="chip" onClick={() => void tap({ kind: "water", ml: 250 }, "250 ml water")}>+ 250 ml water</button>
-        <button className="chip" onClick={() => void tap({ kind: "water", ml: 500 }, "500 ml water")}>+ 500 ml water</button>
-      </div>
-      {usual.length > 0 && (
-        <>
-          <p className="muted small">Your usual meals</p>
-          <div className="chips">
-            {usual.map((m) => (
-              <button key={m.mealId} className="chip usual" onClick={() => void tap({ kind: "meal", mealId: m.mealId }, m.name ?? "meal")} title={m.description}>
-                {m.description.length > 34 ? `${m.description.slice(0, 32)}…` : m.description}
-                {m.kcal != null && <span className="muted"> · {m.kcal}</span>}
-              </button>
-            ))}
-          </div>
-        </>
-      )}
-      {(note || pending > 0) && <p className="muted small">{note}{pending > 0 ? ` · ${pending} waiting to send` : ""}</p>}
-    </section>
-  );
 }
 
 interface FoodMatch { id: number; name: string; name_en: string | null; per_100g: { kcal: number | null; protein_g: number | null; carbs_g: number | null; fat_g: number | null } }
@@ -853,7 +729,6 @@ function Diet({ onAsk }: { onAsk: (draft: string) => void }) {
               <button className="icon" aria-label="Next day" onClick={() => step(1)} disabled={isToday}>›</button>
             </div>
 
-            {isToday && <QuickLog usual={d!.usual} onLogged={reload} />}
             {isToday && <FoodLookup onAsk={onAsk} />}
 
             <section className="card">
@@ -883,7 +758,7 @@ function Diet({ onAsk }: { onAsk: (draft: string) => void }) {
                   ))}
                 </ul>
               ) : (
-                <p className="muted">{isToday ? "Nothing logged yet today. Tap a usual meal above, or tell the coach what you eat." : "Nothing logged that day."}</p>
+                <p className="muted">{isToday ? "Nothing logged yet today. Tell the coach what you eat, or send a photo." : "Nothing logged that day."}</p>
               )}
             </section>
 
@@ -915,34 +790,8 @@ interface HealthData {
   readinessNote: string | null;
 }
 
-function WeightEntry({ onLogged }: { onLogged: () => void }) {
-  const [kg, setKg] = useState("");
-  const [note, setNote] = useState<string | null>(null);
-  return (
-    <form
-      className="card weight-entry"
-      onSubmit={async (e) => {
-        e.preventDefault();
-        const v = Number(kg.replace(",", "."));
-        if (!(v >= 20 && v <= 400)) return setNote("Enter your weight in kg, e.g. 82.6");
-        const sent = await quickLog({ kind: "weight", kg: v });
-        setKg("");
-        setNote(sent ? `Logged ${v} kg` : `Saved ${v} kg; it's sent when you're back online`);
-        if (sent) onLogged();
-      }}
-    >
-      <label>
-        Weigh-in (kg)
-        <input inputMode="decimal" value={kg} onChange={(e) => setKg(e.target.value)} placeholder="82.6" />
-      </label>
-      <button disabled={!kg.trim()}>Save</button>
-      {note && <p className="muted small">{note}</p>}
-    </form>
-  );
-}
-
 function Health() {
-  const { data: d, error, reload } = useData<HealthData>("health");
+  const { data: d, error } = useData<HealthData>("health");
   return (
     <Loading error={error} ready={!!d}>
       {() => {
@@ -960,7 +809,6 @@ function Health() {
               <Stat label="Weight" value={L.weightKg ? `${v("weightKg", 1)} kg` : "–"} note={L.weightKg ? shortDate(L.weightKg.date) : null} />
               <Stat label="Body Battery" value={v("bodyBattery")} note="at wake" />
             </div>
-            <WeightEntry onLogged={reload} />
             <LineChart title="HRV overnight" points={d!.series.hrv} unit="ms" avg={A.hrv} band={d!.hrvBaseline} bandLabel="Garmin's normal range" note="Last 30 days" />
             <LineChart title="Training readiness" points={d!.series.readiness} unit="" avg={A.readiness} />
             <LineChart title="Body Battery at wake" points={d!.series.bodyBattery} unit="" avg={A.bodyBattery} />

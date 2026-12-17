@@ -7,7 +7,6 @@ import { listModels as realListModels, type ProviderConfig } from "./ai/provider
 import { aiRoutes } from "./ai/routes.js";
 import { authRoutes } from "./auth/routes.js";
 import { runTurn as realRunTurn, type RunTurn } from "./coach/llm.js";
-import { quickLogRoutes } from "./coach/quicklog.js";
 import { chatRoutes } from "./coach/routes.js";
 import { dashboardRoutes } from "./dashboards/routes.js";
 import { HttpGarminBridge, type GarminBridge } from "./garmin/bridge.js";
@@ -59,7 +58,6 @@ export async function buildApp(opts: AppOptions) {
   await aiRoutes(app, { db: opts.db, enc: opts.enc, listModels: opts.listModels ?? realListModels });
   await chatRoutes(app, { db: opts.db, enc: opts.enc, runTurn: opts.runTurn ?? realRunTurn });
   await dashboardRoutes(app, { db: opts.db });
-  await quickLogRoutes(app, { db: opts.db });
   await foodRoutes(app, { db: opts.db });
   await calendarRoutes(app, { db: opts.db, enc: opts.enc });
   await goalRoutes(app, { db: opts.db });

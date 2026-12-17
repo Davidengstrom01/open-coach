@@ -224,21 +224,6 @@ export async function dashboardRoutes(app: FastifyInstance, deps: { db: Db }) {
     const todays = dayMeals;
     const dayWater = day >= from ? water.filter((w) => w.date === day).reduce((a, w) => a + w.ml, 0) : (await db.select().from(waterLogs).where(and(eq(waterLogs.userId, u), eq(waterLogs.date, day)))).reduce((a, w) => a + w.ml, 0);
 
-    // Usual meals: the most repeated descriptions of the last 60 days, for one-tap logging.
-    const recent = await db.select().from(meals).where(and(eq(meals.userId, u), gte(meals.date, addDays(t, -60)))).orderBy(desc(meals.eatenAt)).limit(400);
-    const counts = new Map<string, { n: number; m: (typeof recent)[number] }>();
-    for (const m of recent) {
-      const key = m.description.trim().toLowerCase();
-      const c = counts.get(key);
-      counts.set(key, { n: (c?.n ?? 0) + 1, m: c?.m ?? m });
-    }
-    // Meals eaten at least twice first; then recent everyday-size meals (no one-off feasts).
-    const all = [...counts.values()].filter((c) => c.m.kcal != null);
-    const repeated = all.filter((c) => c.n >= 2).sort((a, b) => b.n - a.n || b.m.eatenAt.getTime() - a.m.eatenAt.getTime());
-    const recentNormal = all.filter((c) => c.n < 2 && (c.m.kcal ?? 0) <= 1200).sort((a, b) => b.m.eatenAt.getTime() - a.m.eatenAt.getTime());
-    const usual = [...repeated, ...recentNormal]
-      .slice(0, 6)
-      .map((c) => ({ mealId: c.m.id, name: c.m.name, description: c.m.description, kcal: c.m.kcal, proteinG: num(c.m.proteinG), times: c.n }));
     const sum = (k: "proteinG" | "carbsG" | "fatG") => Math.round(todays.reduce((a, r) => a + (num(r[k]) ?? 0), 0));
     const tg = target[0];
     return {
@@ -246,7 +231,6 @@ export async function dashboardRoutes(app: FastifyInstance, deps: { db: Db }) {
       targets: tg ? { kcal: tg.kcal, proteinG: tg.proteinG, carbsG: tg.carbsG, fatG: tg.fatG, waterMl: tg.waterMl } : null,
       date: day,
       totals: { kcal: todays.reduce((a, r) => a + (r.kcal ?? 0), 0), proteinG: sum("proteinG"), carbsG: sum("carbsG"), fatG: sum("fatG"), waterMl: dayWater },
-      usual,
       meals: todays.map((r) => ({ id: r.id, at: r.eatenAt, name: r.name, description: r.description, kcal: r.kcal, proteinG: num(r.proteinG), nutritionSource: r.nutritionSource })),
       days,
     };
