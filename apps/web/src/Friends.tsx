@@ -120,17 +120,85 @@ function ProfileView({ id, onBack, onAsk }: { id: string; onBack: () => void; on
   );
 }
 
+interface Person { id: string; displayName: string; role: string; invitedBy: string | null; isMe: boolean }
+interface Rel { friends: { id: string }[]; incoming: { requestId: string; userId: string }[]; outgoing: { userId: string }[] }
+
+/** Everyone on this server, searchable by name, with the friend button for each. */
+function FindPeople({ onChange }: { onChange: () => void }) {
+  const [people, setPeople] = useState<Person[] | null>(null);
+  const [rel, setRel] = useState<Rel | null>(null);
+  const [q, setQ] = useState("");
+  const [msg, setMsg] = useState<string | null>(null);
+  const load = () =>
+    Promise.all([api<{ people: Person[] }>("/api/people"), api<Rel>("/api/friends")]).then(([p, r]) => {
+      setPeople(p.people);
+      setRel(r);
+    }, (e) => setMsg(errorText(e)));
+  useEffect(() => {
+    void load();
+  }, []);
+  const act = async (fn: () => Promise<unknown>) => {
+    setMsg(null);
+    await fn().then(() => (load(), onChange()), (e) => setMsg(errorText(e)));
+  };
+  if (!people || !rel) return msg ? <p className="error">{msg}</p> : null;
+  const others = people.filter((p) => !p.isMe);
+  const shown = others.filter((p) => !q.trim() || p.displayName.toLowerCase().includes(q.trim().toLowerCase()));
+  return (
+    <section className="card">
+      <div className="row">
+        <h2>Find people</h2>
+        <span className="muted small">{others.length} on this server</span>
+      </div>
+      {others.length === 0 ? (
+        <p>Nobody else is on this server yet. Invite someone in Settings → People.</p>
+      ) : (
+        <>
+          <input className="search" type="search" placeholder="Search by name" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search people by name" />
+          <ul className="list">
+            {shown.map((p) => {
+              const incoming = rel.incoming.find((r) => r.userId === p.id);
+              const button = rel.friends.some((f) => f.id === p.id) ? (
+                <span className="status on_track">Friends</span>
+              ) : incoming ? (
+                <button className="small-btn" onClick={() => void act(() => api(`/api/friends/requests/${incoming.requestId}`, { accept: true }))}>Accept</button>
+              ) : rel.outgoing.some((r) => r.userId === p.id) ? (
+                <button className="secondary small-btn" onClick={() => void act(() => api(`/api/friends/${p.id}`, undefined, "DELETE"))}>Requested</button>
+              ) : (
+                <button className="secondary small-btn" onClick={() => void act(() => api(`/api/friends/${p.id}`, {}))}>Add friend</button>
+              );
+              return (
+                <li key={p.id} className="list-row static">
+                  <span className="list-main">
+                    <strong>{p.displayName}</strong>
+                    <span className="muted">{p.role === "owner" ? "Owner" : p.invitedBy ? `Invited by ${p.invitedBy}` : "Member"}</span>
+                  </span>
+                  {button}
+                </li>
+              );
+            })}
+            {shown.length === 0 && <li className="muted small">No one called "{q}".</li>}
+          </ul>
+        </>
+      )}
+      {msg && <p className="small">{msg}</p>}
+    </section>
+  );
+}
+
 /** Friends, read-only: see what they share, and ask your coach to plan a session together. */
 export function Friends({ onAsk }: { onAsk: (draft: string) => void }) {
   const [list, setList] = useState<Friend[] | null>(null);
   const [requests, setRequests] = useState(0);
   const [open, setOpen] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
+  const load = () =>
     api<{ friends: Friend[]; incoming: unknown[] }>("/api/friends").then((r) => {
       setList(r.friends);
       setRequests(r.incoming.length);
     }, (e) => setError(errorText(e)));
+  useEffect(() => {
+    void load();
   }, []);
   useEffect(() => {
     document.querySelector(".dash-body")?.scrollTo({ top: 0 });
@@ -140,11 +208,11 @@ export function Friends({ onAsk }: { onAsk: (draft: string) => void }) {
   if (!list) return <p className="muted">Loading…</p>;
   return (
     <>
-      {requests > 0 && <p className="card small">{requests === 1 ? "Someone wants" : `${requests} people want`} to be friends: answer in Settings → People.</p>}
+      {requests > 0 && <p className="card small">{requests === 1 ? "Someone wants" : `${requests} people want`} to be friends: accept below.</p>}
       <section className="card">
         <h2>Friends</h2>
         {list.length === 0 ? (
-          <p>No friends yet. Add people on this server in Settings → People; once they accept, you can see what they share and train together.</p>
+          <p>No friends yet. Find people below; once they accept, you can see what they share and train together.</p>
         ) : (
           <ul className="list">
             {list.map((f) => {
@@ -164,6 +232,7 @@ export function Friends({ onAsk }: { onAsk: (draft: string) => void }) {
           </ul>
         )}
       </section>
+      <FindPeople onChange={() => void load()} />
     </>
   );
 }

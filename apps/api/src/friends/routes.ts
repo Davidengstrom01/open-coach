@@ -42,7 +42,7 @@ export async function friendRoutes(app: FastifyInstance, deps: { db: Db }) {
     }
     if (!f) {
       await db.insert(friendships).values({ requesterId: me, addresseeId: other });
-      await db.insert(messages).values({ userId: other, role: "tool", kind: "receipt", toolName: "friend_request", receipt: `${req.user!.displayName} wants to be friends · answer in Settings → People`, content: "{}" });
+      await db.insert(messages).values({ userId: other, role: "tool", kind: "receipt", toolName: "friend_request", receipt: `${req.user!.displayName} wants to be friends · answer under Friends`, content: "{}" });
     }
     return { status: "requested" };
   });
