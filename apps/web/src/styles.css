@@ -234,3 +234,10 @@ table.splits { width: 100%; border-collapse: collapse; font-size: 14px; }
 .splits .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .splits .bar-cell { width: 34%; }
 .splits .bar-cell span { display: block; height: 8px; border-radius: 4px; background: var(--accent); min-width: 4px; }
+
+/* Exercise library */
+.target-card { display: flex; flex-direction: column; gap: 4px; padding: 14px; border-radius: 12px; background: var(--accent-soft); }
+.target-text { font-size: 20px; color: var(--ink); font-variant-numeric: tabular-nums; }
+.small-head { margin: 0 0 4px; font-size: 13px; font-weight: 600; color: var(--muted); }
+.cues { white-space: pre-wrap; color: var(--ink); }
+.form-row.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }

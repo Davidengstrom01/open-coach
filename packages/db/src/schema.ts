@@ -234,6 +234,7 @@ export const strengthSets = pgTable(
     weightKg: real("weight_kg"),
     rpe: real("rpe"),
     isWarmup: boolean("is_warmup").notNull().default(false),
+    exerciseId: uuid("exercise_id"),
   },
   (t) => [index("strength_sets_user_exercise_idx").on(t.userId, t.exercise)],
 );
@@ -615,3 +616,60 @@ export const routes = pgTable("routes", {
   points: jsonb("points").notNull(),
   createdAt: createdAt(),
 });
+
+// ---------- Exercise library ----------
+
+/** An exercise the user does, in any sport: a lift, a drill, a mobility move. */
+export const exercises = pgTable(
+  "exercises",
+  {
+    id: id(),
+    userId: userId(),
+    name: text("name").notNull(),
+    /** Lower-case singular form of the name, for matching ("calf raises" = "calf raise"). */
+    key: text("key").notNull(),
+    /** Other names, as keys too ("rdl" for Romanian deadlift). */
+    aliases: text("aliases").array().notNull().default(sql`'{}'::text[]`),
+    category: text("category").notNull().default("strength"),
+    equipment: text("equipment"),
+    focus: text("focus"),
+    cues: text("cues"),
+    /** The exercise Garmin's catalogue knows it as, for workouts on the watch. */
+    garminName: text("garmin_name"),
+    notes: text("notes"),
+    archived: boolean("archived").notNull().default(false),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex("exercises_user_key_idx").on(t.userId, t.key)],
+);
+
+/**
+ * What the coach recommends for an exercise. Every change is a new row, so the
+ * history of recommendations is kept; the newest row is the current target.
+ */
+export const exerciseTargets = pgTable(
+  "exercise_targets",
+  {
+    id: id(),
+    userId: userId(),
+    exerciseId: uuid("exercise_id").notNull().references(() => exercises.id, { onDelete: "cascade" }),
+    sets: smallint("sets"),
+    repsMin: smallint("reps_min"),
+    repsMax: smallint("reps_max"),
+    weightKg: real("weight_kg"),
+    durationS: integer("duration_s"),
+    distanceM: real("distance_m"),
+    /** Anything else about the load: "bodyweight", "RPE 8", "per hand", "1:45/100 m". */
+    load: text("load"),
+    restS: smallint("rest_s"),
+    /** Raise the weight by this much once every set reaches reps_max (automatic progression). */
+    stepKg: real("step_kg"),
+    /** The rule in words, e.g. "add weight once 10+ reps". */
+    progression: text("progression"),
+    reason: text("reason"),
+    setBy: text("set_by").notNull().default("coach"), // coach | auto | user | seed
+    createdAt: createdAt(),
+  },
+  (t) => [index("exercise_targets_ex_idx").on(t.exerciseId, t.createdAt)],
+);

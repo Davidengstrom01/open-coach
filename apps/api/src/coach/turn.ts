@@ -70,6 +70,14 @@ export async function coachTurn(o: TurnOptions): Promise<MessageRow[]> {
         created.push(m!);
         if (out.auditId) await o.db.update(auditLog).set({ messageId: m!.id }).where(eq(auditLog.id, out.auditId));
       }
+      for (const x of out.extra ?? []) {
+        const [m] = await o.db
+          .insert(messages)
+          .values({ userId: o.userId, role: "tool", kind: "receipt", toolName: name, receipt: x.receipt, toolCallId: x.auditId, content: "{}" })
+          .returning();
+        created.push(m!);
+        await o.db.update(auditLog).set({ messageId: m!.id }).where(eq(auditLog.id, x.auditId));
+      }
       return { content: JSON.stringify(out.result).slice(0, 20_000), isError: out.isError };
     };
     try {

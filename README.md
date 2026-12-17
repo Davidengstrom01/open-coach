@@ -29,6 +29,10 @@ Dashboards above the chat show your progress.
   - **Food lookup:** calories and macros come from [Livsmedelsverket's](https://www.livsmedelsverket.se/en/about-us/open-data/food-composition-data/)
     food database (about 2,600 foods), downloaded to your server so lookups stay private.
   - **Quick log:** water and your usual meals in one tap, even without signal.
+- **Exercise library.** Every exercise the coach recommends, and everything you log, with how-to cues,
+  a current target (sets, reps, weight, rest) and your history. When every set reaches the target,
+  the weight goes up by itself, with a receipt and Undo; the coach plans and sends watch workouts
+  from the same targets.
 - **Route maps.** Outdoor workouts from Garmin open on an OpenStreetMap map in the training log, with
   per-km splits on moving time, climb, and elevation and heart rate along the route. The start and
   end of every route are hidden (200 m by default), so a screenshot never shows where you live.

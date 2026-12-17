@@ -11,6 +11,8 @@ import {
   seasons,
   seasonPhases,
   events,
+  exercises,
+  exerciseTargets,
   profiles,
   reminders,
   tests,
@@ -38,6 +40,8 @@ const TABLES = {
   seasons: { table: seasons, key: ["id"] },
   season_phases: { table: seasonPhases, key: ["id"] },
   events: { table: events, key: ["id"] },
+  exercises: { table: exercises, key: ["id"] },
+  exercise_targets: { table: exerciseTargets, key: ["id"] },
 } as const;
 
 export type AuditTable = keyof typeof TABLES;

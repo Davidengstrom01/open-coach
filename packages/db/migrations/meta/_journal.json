@@ -57,6 +57,13 @@
       "when": 1797452040894,
       "tag": "0007_routes",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797494983397,
+      "tag": "0008_exercises",
+      "breakpoints": true
     }
   ]
 }

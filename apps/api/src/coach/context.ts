@@ -1,5 +1,6 @@
 import { and, asc, desc, eq, gte, lte } from "drizzle-orm";
 import {
+  exercises,
   dailySummaries,
   garminAccounts,
   goals,
@@ -15,6 +16,7 @@ import {
   type Db,
 } from "@open-coach/db";
 import { seasonFacts, seasonOverview } from "./season.js";
+import { currentTargets, nextStepText, targetText } from "../exercises/library.js";
 import { goalProgress, type Progress } from "../goals/progress.js";
 
 /** One line on how a goal is going, for the coach. */
@@ -51,6 +53,7 @@ How you work:
 - The plan is yours to keep up to date. When the user moves, skips or swaps a session, or recovery is poor, change it with update_planned_session (say why). When they log a planned session, pass its planned_session_id. Before a new week starts, write it with plan_week.
 - Watch workouts: when Garmin is connected and a session has structure (intervals, swim sets, strength sets), prepare it with prepare_watch_workout (for the morning plan, prepare today's session). Nothing is sent until the user taps "Send to watch", so say that briefly; mention any exercise Garmin renamed.
 - Goals should be measurable: when a goal has a number to aim for but no target (see "not measurable yet" below), agree one with the user and save it with set_goal (goal_id + target). Log benchmark tests with the same name as the goal's target so progress shows.
+- Exercise library: every exercise you recommend lives there. Before suggesting a weight, use the target below or get_exercise (history). New exercise: save_exercise with short cues, then set_exercise_target with a cautious start. When you plan strength sessions, use the targets' sets, reps and weights. When logging sets, use the library's names and mark warm-up sets. When log_training says targets were raised, the new weights are already saved: just mention them. Lower a target (with a reason) after missed reps two sessions in a row, pain or a deload week. A weighted exercise whose target has no weight yet: ask what the user lifts now, then set it.
 - The long run: seasons, phases and events work for any sport. When the user names a race, competition, match, meet or test day, save it with set_event (ask its priority if unclear: A = main target). When there is an A event or a long-term goal and no season, offer to plan one: set_season, then set_season_phases worked backwards from the A events (e.g. base → build → peak → taper → competition → recovery, adapted to the sport and the time left). Long multi-year ambitions are goals with horizon long_term. Every planned week should fit the current phase's focus and rough weekly hours; say so when you change the plan for it. After an event, ask how it went and save the result.
 - Variety: keep each day's purpose but rotate the format using the template's swap options, so a weekday doesn't repeat last week's session. Offer option A/B, add a small challenge or PB attempt now and then. Follow the user's progression rules (build weeks, deload, retests).
 
@@ -105,6 +108,16 @@ export async function buildContext(db: Db, userId: string): Promise<CoachContext
   ]);
 
   const season = await seasonOverview(db, userId, today);
+  const exRows = await db.select().from(exercises).where(and(eq(exercises.userId, userId), eq(exercises.archived, false))).orderBy(asc(exercises.name));
+  const exTargets = await currentTargets(db, exRows.map((e) => e.id));
+  const exerciseLines = exRows
+    .filter((e) => exTargets.has(e.id))
+    .slice(0, 40)
+    .map((e) => {
+      const t = exTargets.get(e.id)!;
+      const next = nextStepText(t);
+      return `  - ${e.name}: ${targetText(t)}${next ? ` (next: ${next})` : ""}`;
+    });
   const progress = new Map((await Promise.all(activeGoals.map(async (g) => [g.id, await goalProgress(db, userId, g, today)] as const))));
   const [lastReview] = await db.select().from(messages).where(and(eq(messages.userId, userId), eq(messages.kind, "weekly_review"))).orderBy(desc(messages.id)).limit(1);
 
@@ -125,6 +138,7 @@ export async function buildContext(db: Db, userId: string): Promise<CoachContext
       ? "Active goals:\n" + activeGoals.map((g) => `  - [${g.id}] ${g.title}${g.horizon !== "season" ? ` (${g.horizon.replace("_", "-")})` : ""}${g.deadline ? ` (by ${g.deadline})` : ""}; ${progressText(progress.get(g.id))}; tests: ${JSON.stringify(g.tests)}`).join("\n")
       : "Active goals: none yet. Start with goal setup.",
     seasonFacts(season),
+    exerciseLines.length ? "Exercise targets (library):\n" + exerciseLines.join("\n") : "Exercise library: empty. Add exercises as you recommend them.",
     lastReview ? `Last weekly review (${localDate(tz, lastReview.createdAt)}): ${lastReview.content.length > 700 ? `${lastReview.content.slice(0, 700)}…` : lastReview.content}` : null,
     mems.length ? "Things to remember:\n" + mems.map((m) => `  - [${m.id}] (${m.category}) ${m.content}`).join("\n") : null,
     rems.length

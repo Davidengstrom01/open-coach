@@ -3,6 +3,7 @@ import { api, errorText } from "./api.ts";
 import { BarChart, LineChart, Progress, sportColor, StackedWeeks } from "./charts.tsx";
 import { onQueueChange, pendingCount, quickLog } from "./quicklog.ts";
 import { Session } from "./Session.tsx";
+import { ExerciseList, ExercisePage } from "./Exercises.tsx";
 
 export type Area = "goals" | "training" | "strength" | "diet" | "health";
 
@@ -46,7 +47,7 @@ export function Dashboard({ area, onBack, onAsk }: { area: Area; onBack: () => v
       <div className="dash-body">
         {area === "goals" && <Goals onAsk={onAsk} />}
         {area === "training" && <Training />}
-        {area === "strength" && <Strength />}
+        {area === "strength" && <Strength onAsk={onAsk} />}
         {area === "diet" && <Diet onAsk={onAsk} />}
         {area === "health" && <Health />}
       </div>
@@ -640,9 +641,14 @@ interface StrengthData {
   volume: { start: string; kg: number; sets: number }[];
 }
 
-function Strength() {
+function Strength({ onAsk }: { onAsk: (draft: string) => void }) {
   const { data: d, error } = useData<StrengthData>("strength");
   const [lift, setLift] = useState<string | null>(null);
+  const [exercise, setExercise] = useState<string | null>(null);
+  useEffect(() => {
+    document.querySelector(".dash-body")?.scrollTo({ top: 0 });
+  }, [exercise]);
+  if (exercise) return <ExercisePage id={exercise} onBack={() => setExercise(null)} onAsk={onAsk} />;
   return (
     <Loading error={error} ready={!!d}>
       {() => {
@@ -650,6 +656,7 @@ function Strength() {
         const chosen = withLoad.find((l) => l.exercise === lift) ?? withLoad[0];
         return (
           <>
+            <ExerciseList onOpen={setExercise} />
             {chosen ? (
               <>
                 {withLoad.length > 1 && (

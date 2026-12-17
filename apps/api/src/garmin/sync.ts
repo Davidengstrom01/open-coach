@@ -1,6 +1,7 @@
 import { and, desc, eq, gt, isNotNull, isNull } from "drizzle-orm";
-import { garminAccounts, healthDays, messages, plannedSessions, routes, strengthSets, trainingSessions, users, type Db } from "@open-coach/db";
+import { auditLog, garminAccounts, healthDays, messages, plannedSessions, routes, strengthSets, trainingSessions, users, type Db } from "@open-coach/db";
 import { addDays, localDate } from "../coach/time.js";
+import { applyProgression, findOrCreate } from "../exercises/library.js";
 import { zonedInstant } from "../scheduler/due.js";
 import type { Encryptor } from "../lib/crypto.js";
 import { GarminBridgeError, type GarminActivity, type GarminBridge, type GarminDay } from "./bridge.js";
@@ -167,9 +168,17 @@ async function upsertActivity(db: Db, userId: string, a: GarminActivity, tz: str
     .returning();
   if (planned) await db.update(plannedSessions).set({ status: "done" }).where(eq(plannedSessions.id, planned.id));
   if (a.sets?.length) {
-    await db.insert(strengthSets).values(
-      a.sets.map((s, i) => ({ userId, sessionId: row!.id, exercise: (s.exercise ?? "exercise").toLowerCase().replace(/_/g, " "), setIndex: i, reps: s.reps ?? null, weightKg: s.weight_kg ?? null })),
-    );
+    const named = a.sets.map((s) => (s.exercise ?? "exercise").toLowerCase().replace(/_/g, " "));
+    const ids = new Map<string, string>();
+    for (const n of new Set(named)) ids.set(n, (await findOrCreate(db, userId, n)).id);
+    const logged = await db
+      .insert(strengthSets)
+      .values(a.sets.map((s, i) => ({ userId, sessionId: row!.id, exercise: named[i]!, exerciseId: ids.get(named[i]!), setIndex: i, reps: s.reps ?? null, weightKg: s.weight_kg ?? null })))
+      .returning();
+    for (const r of await applyProgression(db, userId, logged, date)) {
+      const [m] = await db.insert(messages).values({ userId, role: "tool", kind: "receipt", toolName: "progression", receipt: r.receipt, toolCallId: r.auditId, content: "{}" }).returning();
+      await db.update(auditLog).set({ messageId: m!.id }).where(eq(auditLog.id, r.auditId));
+    }
   }
   return { id: row!.id, title, date };
 }

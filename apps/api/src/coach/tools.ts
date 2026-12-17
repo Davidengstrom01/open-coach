@@ -2,6 +2,8 @@ import { and, asc, desc, eq, gte, inArray, lte, sql } from "drizzle-orm";
 import { Ajv, type ValidateFunction } from "ajv";
 import {
   events,
+  exercises,
+  exerciseTargets,
   seasonPhases,
   seasons,
   goals,
@@ -28,6 +30,7 @@ import { addDays } from "./time.js";
 import { forPortion, hasFoods, searchFoods } from "../food/search.js";
 import { PHASE_KINDS, seasonOverview } from "./season.js";
 import { weekSummary } from "./week.js";
+import { applyProgression, currentTargets, exerciseHistory, exKey, findExercise, findOrCreate, nextStepText, targetText } from "../exercises/library.js";
 
 /** Monday of the week containing `date`. */
 function mondayOf(date: string) {
@@ -51,6 +54,8 @@ export interface ToolOutcome {
   receipt?: string;
   /** Lets the user undo the write from the receipt. */
   auditId?: string;
+  /** Further writes the tool made on its own (e.g. a raised target), each with its own receipt and Undo. */
+  extra?: { receipt: string; auditId: string }[];
 }
 
 export interface ToolDef {
@@ -467,6 +472,7 @@ export const TOOLS: ToolDef[] = [
               exercise: str("e.g. squat"),
               reps: num("Reps", { minimum: 0, maximum: 1000 }),
               weight_kg: num("Weight in kg", { minimum: 0, maximum: 1000 }),
+              warmup: { type: "boolean", description: "A warm-up set (left out of progress and targets)" },
             },
             additionalProperties: false,
           },
@@ -476,6 +482,7 @@ export const TOOLS: ToolDef[] = [
     },
     run: async (ctx, i) => {
       const date = i.date ?? ctx.today;
+      let logged: (typeof strengthSets.$inferSelect)[] = [];
       const row = await ctx.db.transaction(async (tx) => {
         const [s] = await tx
           .insert(trainingSessions)
@@ -494,19 +501,30 @@ export const TOOLS: ToolDef[] = [
           })
           .returning();
         if (i.sets?.length) {
-          await tx.insert(strengthSets).values(
-            i.sets.map((x: { exercise: string; reps?: number; weight_kg?: number }, idx: number) => ({
-              userId: ctx.userId,
-              sessionId: s!.id,
-              exercise: x.exercise.toLowerCase(),
-              setIndex: idx,
-              reps: x.reps != null ? Math.round(x.reps) : null,
-              weightKg: x.weight_kg,
-            })),
-          );
+          const ids = new Map<string, string>();
+          for (const x of i.sets as { exercise: string }[]) {
+            const k = x.exercise.toLowerCase();
+            if (!ids.has(k)) ids.set(k, (await findOrCreate(tx, ctx.userId, x.exercise)).id);
+          }
+          logged = await tx
+            .insert(strengthSets)
+            .values(
+              i.sets.map((x: { exercise: string; reps?: number; weight_kg?: number; warmup?: boolean }, idx: number) => ({
+                userId: ctx.userId,
+                sessionId: s!.id,
+                exercise: x.exercise.toLowerCase(),
+                exerciseId: ids.get(x.exercise.toLowerCase()),
+                setIndex: idx,
+                reps: x.reps != null ? Math.round(x.reps) : null,
+                weightKg: x.weight_kg,
+                isWarmup: x.warmup ?? false,
+              })),
+            )
+            .returning();
         }
         return s!;
       });
+      const raised = logged.length ? await applyProgression(ctx.db, ctx.userId, logged, date) : [];
       if (i.planned_session_id) {
         await ctx.db
           .update(plannedSessions)
@@ -515,9 +533,15 @@ export const TOOLS: ToolDef[] = [
       }
       const auditId = await recordWrite(ctx.db, { userId: ctx.userId, tool: "log_training", table: "training_sessions", action: "create", before: null, after: row });
       return {
-        result: { logged: true, id: row.id, date },
+        result: {
+          logged: true,
+          id: row.id,
+          date,
+          ...(raised.length && { targets_raised: raised.map((r) => `${r.exercise}: ${r.from} → ${r.to} kg (already saved; just mention it)`) }),
+        },
         receipt: parts(`Logged ${i.title ?? i.sport}`, fmt(i.distance_km, "km"), fmt(i.duration_min, "min"), i.sets?.length && `${i.sets.length} sets`, i.rpe && `RPE ${i.rpe}`),
         auditId,
+        extra: raised.map((r) => ({ receipt: r.receipt, auditId: r.auditId })),
       };
     },
   },
@@ -814,6 +838,155 @@ export const TOOLS: ToolDef[] = [
       const [row] = await ctx.db.insert(events).values({ userId: ctx.userId, name: i.name, date: i.date, ...values, seasonId: seasonId ?? null }).returning();
       const auditId = await recordWrite(ctx.db, { userId: ctx.userId, tool: "set_event", table: "events", action: "create", before: null, after: row! });
       return { result: { saved: true, id: row!.id }, receipt: parts(`Event saved · ${i.name}`, i.date, `priority ${row!.priority}`), auditId };
+    },
+  },
+  {
+    name: "get_exercises",
+    description: "The user's exercise library: every exercise with its current target (sets, reps, weight, rest), the next progression step and when it was last done.",
+    input_schema: { type: "object", properties: { category: str("Only this category, e.g. strength, mobility, drill") }, additionalProperties: false },
+    run: async (ctx, i) => {
+      const rows = await ctx.db.select().from(exercises).where(and(eq(exercises.userId, ctx.userId), eq(exercises.archived, false))).orderBy(asc(exercises.name));
+      const list = i.category ? rows.filter((e) => e.category === i.category) : rows;
+      const targets = await currentTargets(ctx.db, list.map((e) => e.id));
+      const last = await ctx.db
+        .select({ id: strengthSets.exerciseId, date: sql<string>`max(${trainingSessions.date})` })
+        .from(strengthSets)
+        .innerJoin(trainingSessions, eq(strengthSets.sessionId, trainingSessions.id))
+        .where(eq(strengthSets.userId, ctx.userId))
+        .groupBy(strengthSets.exerciseId);
+      const lastBy = new Map(last.map((l) => [l.id, l.date]));
+      return {
+        result: list.map((e) => {
+          const t = targets.get(e.id);
+          return { name: e.name, category: e.category, target: t ? targetText(t) : null, next: t ? nextStepText(t) : null, last_done: lastBy.get(e.id) ?? null };
+        }),
+      };
+    },
+  },
+  {
+    name: "get_exercise",
+    description: "One exercise: cues, equipment, current target, how the target changed and why, and the user's recent sessions with every work set, best set and estimated 1RM. Look it up before recommending weights.",
+    input_schema: { type: "object", required: ["name"], properties: { name: str("Exercise name or alias") }, additionalProperties: false },
+    run: async (ctx, i) => {
+      const e = await findExercise(ctx.db, ctx.userId, i.name);
+      if (!e) return { result: { error: `No exercise called "${i.name}" in the library. Add it with save_exercise.` } };
+      const targets = await ctx.db.select().from(exerciseTargets).where(eq(exerciseTargets.exerciseId, e.id)).orderBy(desc(exerciseTargets.createdAt)).limit(6);
+      const h = await exerciseHistory(ctx.db, ctx.userId, e.id);
+      return {
+        result: {
+          name: e.name,
+          aliases: e.aliases,
+          category: e.category,
+          equipment: e.equipment,
+          focus: e.focus,
+          cues: e.cues,
+          garmin_name: e.garminName,
+          target: targets[0] ? { text: targetText(targets[0]), next: nextStepText(targets[0]), reason: targets[0].reason } : null,
+          target_history: targets.slice(1).map((t) => `${t.createdAt.toISOString().slice(0, 10)}: ${targetText(t)} (${t.reason ?? t.setBy})`),
+          best_set: h.best,
+          recent_sessions: h.sessions.slice(0, 5).map((s) => `${s.date}: ${s.sets.map((x) => `${x.reps ?? "?"}${x.kg ? `×${x.kg} kg` : ""}`).join(", ")}`),
+          e1rm_trend: h.e1rm.slice(-6),
+        },
+      };
+    },
+  },
+  {
+    name: "save_exercise",
+    description:
+      "Add an exercise to the library, or change one (only given fields change). Any sport: lifts, drills, mobility, plyometrics, swim or run drills. " +
+      "Add it when you recommend a new exercise, with short how-to cues; then give it a target with set_exercise_target.",
+    input_schema: {
+      type: "object",
+      required: ["name"],
+      properties: {
+        name: str("The exercise's name, e.g. 'Romanian deadlift'"),
+        new_name: str("Rename it to this"),
+        aliases: { type: "array", items: { type: "string" }, maxItems: 10, description: "Other names, e.g. ['RDL']" },
+        category: { type: "string", enum: ["strength", "power", "mobility", "core", "drill", "conditioning", "other"] },
+        equipment: str("e.g. barbell, dumbbells, kettlebell, bodyweight, cable"),
+        focus: str("Muscles or purpose, e.g. 'hamstrings, glutes'"),
+        cues: str("2 to 4 short technique cues"),
+        garmin_name: str("The matching exercise in Garmin's catalogue, for watch workouts"),
+        notes: str("Anything else, e.g. 'left knee: keep range pain-free'"),
+        archived: { type: "boolean", description: "true to hide it from the library" },
+      },
+      additionalProperties: false,
+    },
+    run: async (ctx, i) => {
+      const values = {
+        ...(i.new_name && { name: i.new_name, key: exKey(i.new_name) }),
+        ...(i.aliases && { aliases: i.aliases.map(exKey) }),
+        ...(i.category && { category: i.category }),
+        ...(i.equipment !== undefined && { equipment: i.equipment }),
+        ...(i.focus !== undefined && { focus: i.focus }),
+        ...(i.cues !== undefined && { cues: i.cues }),
+        ...(i.garmin_name !== undefined && { garminName: i.garmin_name }),
+        ...(i.notes !== undefined && { notes: i.notes }),
+        ...(i.archived !== undefined && { archived: i.archived }),
+      };
+      const before = await findExercise(ctx.db, ctx.userId, i.name);
+      if (before) {
+        const [after] = await ctx.db.update(exercises).set(values).where(eq(exercises.id, before.id)).returning();
+        const auditId = await recordWrite(ctx.db, { userId: ctx.userId, tool: "save_exercise", table: "exercises", action: "update", before, after: after! });
+        return { result: { saved: true, name: after!.name }, receipt: `Exercise updated · ${after!.name}`, auditId };
+      }
+      const name = (i.new_name ?? i.name).trim();
+      const [row] = await ctx.db.insert(exercises).values({ userId: ctx.userId, name: name.charAt(0).toUpperCase() + name.slice(1), key: exKey(name), aliases: [], ...values }).returning();
+      const auditId = await recordWrite(ctx.db, { userId: ctx.userId, tool: "save_exercise", table: "exercises", action: "create", before: null, after: row! });
+      return { result: { saved: true, name: row!.name, next: "Give it a target with set_exercise_target." }, receipt: `Exercise added · ${row!.name}`, auditId };
+    },
+  },
+  {
+    name: "set_exercise_target",
+    description:
+      "Set what you recommend for an exercise: sets, reps (or a range), weight, time or distance, rest, and how it progresses. Base the weight on get_exercise history. " +
+      "With step_kg set, the app raises the weight by itself once every set reaches the top of the rep range (the user gets a receipt with Undo). Say why in reason.",
+    input_schema: {
+      type: "object",
+      required: ["exercise", "reason"],
+      properties: {
+        exercise: str("Exercise name (added to the library if new)"),
+        sets: num("Number of work sets", { minimum: 1, maximum: 20 }),
+        reps: num("Reps per set", { minimum: 1, maximum: 200 }),
+        reps_min: num("Bottom of a rep range", { minimum: 1, maximum: 200 }),
+        reps_max: num("Top of a rep range", { minimum: 1, maximum: 200 }),
+        weight_kg: num("Weight in kg (total, or per dumbbell with load 'per hand')", { minimum: 0, maximum: 1000 }),
+        duration_s: num("Time per set in seconds, for holds and timed work", { minimum: 1, maximum: 7200 }),
+        distance_m: num("Distance per set in metres, for carries, sleds, drills", { minimum: 1, maximum: 100000 }),
+        load: str("Anything else about the load: 'bodyweight', 'RPE 8', 'per hand', 'band: red'"),
+        rest_s: num("Rest between sets in seconds", { minimum: 0, maximum: 1800 }),
+        step_kg: num("Raise the weight by this much when every set reaches the top of the range; omit for no automatic raise", { minimum: 0.5, maximum: 20 }),
+        progression: str("The rule in words when it isn't a weight step, e.g. 'add a rep each week, then weight at 12'"),
+        reason: str("Why, in a few words: 'hit 4×6 at 100 kg', 'new exercise, start light', 'deload week'"),
+      },
+      additionalProperties: false,
+    },
+    run: async (ctx, i) => {
+      const ex = await findOrCreate(ctx.db, ctx.userId, i.exercise);
+      const repsMin = i.reps_min ?? i.reps ?? null;
+      const repsMax = i.reps_max ?? i.reps ?? repsMin;
+      if (repsMin != null && repsMax != null && repsMin > repsMax) return { result: { error: "reps_min is above reps_max." } };
+      const [row] = await ctx.db
+        .insert(exerciseTargets)
+        .values({
+          userId: ctx.userId,
+          exerciseId: ex.id,
+          sets: i.sets ?? null,
+          repsMin,
+          repsMax,
+          weightKg: i.weight_kg ?? null,
+          durationS: i.duration_s != null ? Math.round(i.duration_s) : null,
+          distanceM: i.distance_m ?? null,
+          load: i.load ?? null,
+          restS: i.rest_s != null ? Math.round(i.rest_s) : null,
+          stepKg: i.step_kg ?? null,
+          progression: i.progression ?? null,
+          reason: i.reason,
+          setBy: "coach",
+        })
+        .returning();
+      const auditId = await recordWrite(ctx.db, { userId: ctx.userId, tool: "set_exercise_target", table: "exercise_targets", action: "create", before: null, after: row! });
+      return { result: { saved: true, target: targetText(row!), next: nextStepText(row!) }, receipt: parts(`Target · ${ex.name}`, targetText(row!)), auditId };
     },
   },
   {

@@ -2,6 +2,7 @@ import { and, eq, gte, lt } from "drizzle-orm";
 import { appConfig, dailySummaries, garminAccounts, messages, reminders, users, type Db } from "@open-coach/db";
 import { runGarminSync } from "../garmin/sync.js";
 import { runFoodSync } from "../food/livsmedelsverket.js";
+import { seedLibrary } from "../exercises/library.js";
 import { buildContext } from "../coach/context.js";
 import type { RunTurn } from "../coach/llm.js";
 import { addDays } from "../coach/time.js";
@@ -164,6 +165,7 @@ export function startScheduler(deps: JobDeps): () => void {
     running = true;
     try {
       await ensureWeeklyReview(deps.db);
+      for (const u of await deps.db.select({ id: users.id }).from(users)) await seedLibrary(deps.db, u.id);
       await runDueReminders(deps);
       await runGarminSyncs(deps);
       await runDailySummaries(deps);

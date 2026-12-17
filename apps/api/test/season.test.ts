@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { and, eq, sql } from "drizzle-orm";
 import { aiProviders, createDb, healthDays, meals, messages, plannedSessions, reminders, runMigrations, seasonPhases, strengthSets, trainingSessions, users, type Db } from "@open-coach/db";
 import { undoWrite } from "../src/coach/audit.js";
@@ -12,7 +12,10 @@ import { Pusher } from "../src/push/push.js";
 import { ensureWeeklyReview, runDueReminders } from "../src/scheduler/jobs.js";
 
 const url = process.env.TEST_DATABASE_URL;
-const TODAY = "2026-12-16"; // a Wednesday
+// The test's clock is frozen on this Wednesday, so the season maths doesn't drift as real days pass.
+const TODAY = "2026-12-16";
+const sinceStart = daysBetween("2026-11-01", TODAY);
+const toRace = daysBetween(TODAY, "2027-09-06");
 
 describe("season maths", () => {
   it("counts days between dates", () => {
@@ -28,6 +31,8 @@ describe.skipIf(!url)("seasons, events and the weekly review (needs TEST_DATABAS
   let seasonId = "";
 
   beforeAll(async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(`${TODAY}T10:00:00Z`));
     if (!/test/i.test(new URL(url!).pathname)) throw new Error("TEST_DATABASE_URL must name a *test* database");
     db = createDb(url);
     await db.execute(sql`drop schema if exists public cascade; drop schema if exists drizzle cascade; create schema public;`);
@@ -35,7 +40,10 @@ describe.skipIf(!url)("seasons, events and the weekly review (needs TEST_DATABAS
     const [u] = await db.insert(users).values({ displayName: "Me", timezone: "Europe/Stockholm" }).returning();
     ctx = { db, userId: u!.id, tz: "Europe/Stockholm", today: TODAY };
   });
-  afterAll(async () => db?.pool.end());
+  afterAll(async () => {
+    vi.useRealTimers();
+    await db?.pool.end();
+  });
 
   it("plans a season for any sport, with phases that can't overlap", async () => {
     const s = await runTool(ctx, "set_season", { name: "2027 swimrun season", sport: "swimrun", starts_on: "2026-11-01", ends_on: "2027-09-30", focus: "Ö till ö in September" });
@@ -70,9 +78,9 @@ describe.skipIf(!url)("seasons, events and the weekly review (needs TEST_DATABAS
     expect(a.receipt).toBe("Event saved · Ö till ö · 2027-09-06 · priority A");
     await runTool(ctx, "set_event", { name: "Club test 400 m", date: "2026-12-10", sport: "swimming", priority: "C" });
     const o = await seasonOverview(db, ctx.userId, TODAY);
-    expect(o.upcoming[0]).toMatchObject({ name: "Ö till ö", seasonId, daysTo: 264 });
+    expect(o.upcoming[0]).toMatchObject({ name: "Ö till ö", seasonId, daysTo: toRace });
     expect(o.nextA?.name).toBe("Ö till ö");
-    expect(o.phase).toMatchObject({ name: "Base", week: 7, weeks: 18 });
+    expect(o.phase).toMatchObject({ name: "Base", week: Math.floor(sinceStart / 7) + 1, weeks: 18 });
     expect(o.recent.map((e) => e.name)).toEqual(["Club test 400 m"]);
 
     const id = o.recent[0]!.id;
@@ -91,9 +99,9 @@ describe.skipIf(!url)("seasons, events and the weekly review (needs TEST_DATABAS
 
   it("gives the coach the long-term picture in its context", async () => {
     const c = await buildContext(db, ctx.userId);
-    expect(c.system.facts).toContain("Season: 2027 swimrun season 2026-11-01–2027-09-30 (day 46 of 334)");
-    expect(c.system.facts).toContain("Current phase: Base (base), week 7 of 18");
-    expect(c.system.facts).toContain("2027-09-06 Ö till ö (A, swimrun, in 264 days) target finish under 11 h");
+    expect(c.system.facts).toContain(`Season: 2027 swimrun season 2026-11-01–2027-09-30 (day ${sinceStart + 1} of 334)`);
+    expect(c.system.facts).toContain(`Current phase: Base (base), week ${Math.floor(sinceStart / 7) + 1} of 18`);
+    expect(c.system.facts).toContain(`2027-09-06 Ö till ö (A, swimrun, in ${toRace} days) target finish under 11 h`);
     expect(c.system.facts).toContain("Long-term goals: Finish a full Ironman (by 2028-08-31)");
     expect(c.system.rules).toContain("set_season_phases");
   });
