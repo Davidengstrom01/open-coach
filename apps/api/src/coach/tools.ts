@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, inArray, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, lte, sql } from "drizzle-orm";
 import { Ajv, type ValidateFunction } from "ajv";
 import {
   events,
@@ -626,7 +626,7 @@ export const TOOLS: ToolDef[] = [
         horizon: { type: "string", enum: ["long_term", "season", "short_term"] },
         season_id: str("The season this goal belongs to"),
         parent_goal_id: str("Makes this a sub-goal of that goal: one thing that has to be true to reach it (one level deep)"),
-        event_id: str("The race or event this goal is for; its date becomes the deadline unless you give one"),
+        event_id: str("For a main goal: the race or event it is for; its date becomes the deadline unless you give one. Not for sub-goals (they take the main goal's deadline)"),
         target: {
           type: "object",
           description:
@@ -662,9 +662,15 @@ export const TOOLS: ToolDef[] = [
         if (i.goal_id && (await ctx.db.select({ id: goals.id }).from(goals).where(eq(goals.parentId, i.goal_id)).limit(1)).length)
           return { result: { error: "That goal has sub-goals of its own, so it can't become a sub-goal." } };
       }
-      if (i.event_id) {
+      if (i.event_id && !i.parent_goal_id) {
+        // The event belongs to the main goal; sub-goals only borrow its date (below).
         [ev] = await ctx.db.select().from(events).where(and(eq(events.id, i.event_id), eq(events.userId, ctx.userId)));
         if (!ev) return { result: { error: "No such event." } };
+      }
+      let parentDeadline: string | null = null;
+      if (i.parent_goal_id && i.deadline === undefined) {
+        const [p] = await ctx.db.select({ deadline: goals.deadline }).from(goals).where(eq(goals.id, i.parent_goal_id));
+        parentDeadline = p?.deadline ?? null;
       }
       if (i.target?.source === "e1rm" && !i.target.name) return { result: { error: "An e1rm target needs the exercise name." } };
       const values = {
@@ -675,6 +681,7 @@ export const TOOLS: ToolDef[] = [
         ...(i.season_id !== undefined && { seasonId: i.season_id }),
         ...(i.parent_goal_id !== undefined && { parentId: i.parent_goal_id || null }),
         ...(i.deadline === undefined && ev && { deadline: ev.date }),
+        ...(i.deadline === undefined && parentDeadline && { deadline: parentDeadline }),
         ...(i.target !== undefined && { target: i.target }),
         ...(i.metrics !== undefined && { metrics: i.metrics }),
         ...(i.tests !== undefined && { tests: i.tests }),
@@ -689,6 +696,10 @@ export const TOOLS: ToolDef[] = [
         return { result: { saved: true, id: before.id }, receipt: parts(`Goal updated · ${after!.title}`, ev && `for ${ev.name}`, after!.deadline && `by ${after!.deadline}`), auditId };
       }
       if (!i.title) return { result: { error: "A new goal needs a title." } };
+      // A main goal due on the day of an event nobody's goal is for yet is that event's goal.
+      if (!ev && !i.parent_goal_id && values.deadline) {
+        [ev] = await ctx.db.select().from(events).where(and(eq(events.userId, ctx.userId), eq(events.date, values.deadline as string), isNull(events.goalId))).limit(1);
+      }
       const [row] = await ctx.db
         .insert(goals)
         .values({ userId: ctx.userId, title: i.title, metrics: [], tests: [], ...values })

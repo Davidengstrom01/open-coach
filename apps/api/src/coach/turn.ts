@@ -39,6 +39,17 @@ export async function providerConfig(db: Db, enc: Encryptor, userId: string): Pr
 }
 
 /**
+ * Small models follow a note next to the message far better than rules at the top of a long
+ * prompt. Added to what the user wrote, for the AI only; the chat keeps what they typed.
+ */
+export const FOCUS_NOTE =
+  "[For the coach: answer what I just wrote and do what it asks, now. Mention my sleep, tiredness, recovery or food only if this message is about them; don't suggest waiting, resting or continuing later. Don't create seasons, plans or goals I didn't ask for.]";
+
+function withFocus(text: string, fromUser: boolean) {
+  return fromUser ? `${text}\n\n${FOCUS_NOTE}` : text; // scheduled check-ins carry their own instructions
+}
+
+/**
  * Runs one coach turn: builds context, calls the AI with tools, saves receipts and the reply.
  * Returns every message it created, in order. On AI failure it throws with `.created` attached.
  */
@@ -85,7 +96,7 @@ export async function coachTurn(o: TurnOptions): Promise<MessageRow[]> {
       const result = await o.runTurn(
         { kind: provider.kind, model: provider.model, apiKey: provider.apiKeyEnc ? o.enc.decrypt(provider.apiKeyEnc) : null, baseUrl: provider.baseUrl },
         ctx,
-        o.image ? `${o.text || "Here is a photo of what I ate."}\n\n[The user attached a photo.]` : o.text,
+        withFocus(o.image ? `${o.text || "Here is a photo of what I ate."}\n\n[The user attached a photo.]` : o.text, o.saveAsUserMessage),
         exec,
         o.image,
       );

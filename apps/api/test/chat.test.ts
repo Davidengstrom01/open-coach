@@ -12,10 +12,12 @@ const enc = new Encryptor(Buffer.alloc(32, 3).toString("base64"));
 
 /** A pretend coach: reacts to keywords by calling the real tools. */
 let lastCtx: CoachContext | null = null;
+let lastText = "";
 let lastImage: { mime: string; base64: string } | undefined;
 let failNext = false;
 const fakeTurn: RunTurn = async (_cfg, ctx, text, exec, image) => {
   lastCtx = ctx;
+  lastText = text;
   lastImage = image;
   if (image) {
     await exec("log_meal", { name: "lunch", description: "chicken, rice and broccoli (from photo)", kcal: 620, protein_g: 48 });
@@ -179,5 +181,15 @@ describe.skipIf(!url)("coach chat (needs TEST_DATABASE_URL)", () => {
     expect((await app.inject({ method: "POST", url: "/api/chat", payload: { text: "hi" } })).statusCode).toBe(401);
     expect((await app.inject({ url: "/api/chat/messages" })).statusCode).toBe(401);
     void eq;
+  });
+
+  it("reminds the AI to answer the message itself, without saving the note in the chat", async () => {
+    const { FOCUS_NOTE } = await import("../src/coach/turn.js");
+    await send("what's a good dinner?");
+    expect(lastText).toBe(`what's a good dinner?\n\n${FOCUS_NOTE}`);
+    const all = (await app.inject({ url: "/api/chat", headers: { cookie } })).json();
+    expect(JSON.stringify(all)).not.toContain("For the coach");
+    expect(lastCtx!.system.facts.startsWith("Background facts about the user")).toBe(true);
+    expect(lastCtx!.system.rules).toContain("The user's latest message is what matters");
   });
 });

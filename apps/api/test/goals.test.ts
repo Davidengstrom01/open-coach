@@ -132,7 +132,9 @@ describe.skipIf(!url)("goals dashboard (needs TEST_DATABASE_URL)", () => {
 
     const swim = await runTool(ctx, "set_goal", { title: "400 m swim under 6:00", parent_goal_id: mainId, deadline: addDays(today, 120), target: { source: "test", name: "400 m swim", value: 360, unit: "s", direction: "down" } });
     expect(swim.receipt).toMatch(/^Sub-goal saved · 400 m swim under 6:00/);
-    await runTool(ctx, "set_goal", { title: "Open-water practice", parent_goal_id: mainId });
+    const ow = await runTool(ctx, "set_goal", { title: "Open-water practice", parent_goal_id: mainId, event_id: eventId }); // a model may pass the race along
+    expect(ow.receipt).toBe(`Sub-goal saved · Open-water practice · by ${addDays(today, 150)}`); // the main goal's deadline
+    expect((await db.select().from(events).where(eq(events.id, eventId)))[0]!.goalId).toBe(mainId); // the race stays with the main goal
     await db.insert(tests).values([
       { userId, date: addDays(today, -10), name: "400 m swim", value: 400, unit: "s" },
       { userId, date: addDays(today, -1), name: "400 m swim", value: 380, unit: "s" },
@@ -154,6 +156,15 @@ describe.skipIf(!url)("goals dashboard (needs TEST_DATABASE_URL)", () => {
     expect(c.system.facts).toMatch(/- \[[0-9a-f-]+\] Ötillö Utö under 2 h \(for Ötillö Utö on [0-9-]+\)/);
     expect(c.system.facts).toContain("      sub-goals: 0 of 2 achieved, 1 achieved or on track, 0 behind, 50% of the way overall");
     expect(c.system.facts).toMatch(/\n {6}- \[[0-9a-f-]+\] 400 m swim under 6:00/);
+  });
+
+  it("links a new main goal to the race on its deadline even when the coach forgets to", async () => {
+    const ctx = { db, userId, tz: "Europe/Stockholm", today };
+    await runTool(ctx, "set_event", { name: "Vansbrosimningen", date: addDays(today, 200), priority: "B" });
+    const g = await runTool(ctx, "set_goal", { title: "Vansbro under 1:10", deadline: addDays(today, 200) });
+    const [e] = await db.select().from(events).where(eq(events.name, "Vansbrosimningen"));
+    expect(e!.goalId).toBe((g.result as { id: string }).id);
+    expect(g.receipt).toContain("for Vansbrosimningen");
   });
 });
 
