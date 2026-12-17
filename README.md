@@ -50,8 +50,9 @@ Dashboards above the chat show your progress.
 
 - **Your server, your data.** Everything is stored in Postgres on your own machine. Reach it privately
   over Tailscale, or on your own domain.
-- **One server, one person, one phone.** No accounts, emails or passwords: your phone pairs by
-  scanning a QR code from the server.
+- **One server for you and the people you invite.** No emails or passwords: phones pair by scanning
+  a QR code. Anyone on the server can invite the next person with a one-time QR code; everyone gets
+  their own coach, chat, data and AI, and nobody can see anyone else's. The owner can remove people.
 - **Secrets stay encrypted.** AI keys and Garmin sign-ins are entered in the app and stored encrypted.
   The only data that leaves your server is what you send to the AI you chose, and your Garmin sync.
 

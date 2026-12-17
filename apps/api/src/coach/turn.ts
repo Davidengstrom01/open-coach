@@ -32,8 +32,8 @@ export interface TurnOptions {
 }
 
 /** The AI the coach uses, ready for the adapter, or null if none is set up. */
-export async function providerConfig(db: Db, enc: Encryptor): Promise<LlmConfig | null> {
-  const [p] = await db.select().from(aiProviders).where(eq(aiProviders.isDefault, true)).limit(1);
+export async function providerConfig(db: Db, enc: Encryptor, userId: string): Promise<LlmConfig | null> {
+  const [p] = await db.select().from(aiProviders).where(eq(aiProviders.userId, userId)).limit(1);
   return p ? { kind: p.kind, model: p.model, apiKey: p.apiKeyEnc ? enc.decrypt(p.apiKeyEnc) : null, baseUrl: p.baseUrl } : null;
 }
 
@@ -43,7 +43,7 @@ export async function providerConfig(db: Db, enc: Encryptor): Promise<LlmConfig 
  */
 export async function coachTurn(o: TurnOptions): Promise<MessageRow[]> {
   if (busy.has(o.userId)) throw new BusyError();
-  const [provider] = await o.db.select().from(aiProviders).where(eq(aiProviders.isDefault, true)).limit(1);
+  const [provider] = await o.db.select().from(aiProviders).where(eq(aiProviders.userId, o.userId)).limit(1);
   if (!provider) throw new NoAiError();
   if (o.image && !canSeeImages(provider)) throw new CantSeeImagesError();
   busy.add(o.userId);

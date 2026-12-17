@@ -40,6 +40,10 @@ const updatedAt = () =>
 export const users = pgTable("users", {
   id: id(),
   displayName: text("display_name").notNull(),
+  /** owner: the person who set the server up (can remove people); member: joined by invite. */
+  role: text("role").notNull().default("member"),
+  /** Who sent the invite this user joined with. */
+  invitedBy: uuid("invited_by"),
   timezone: text("timezone").notNull().default("UTC"),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
@@ -403,8 +407,10 @@ export const dailySummaries = pgTable(
 
 export const aiProviderKind = pgEnum("ai_provider_kind", ["anthropic", "openai", "openai_compatible", "gemini"]);
 
+/** The AI one user's coach talks to: each user connects their own. */
 export const aiProviders = pgTable("ai_providers", {
   id: id(),
+  userId: userId(),
   kind: aiProviderKind("kind").notNull(),
   label: text("label").notNull(),
   baseUrl: text("base_url"),
@@ -438,17 +444,22 @@ export const auditLog = pgTable(
   (t) => [index("audit_log_user_created_idx").on(t.userId, t.createdAt)],
 );
 
-// ---------- Pairing (the only way in: one server, one phone) ----------
+// ---------- Pairing (the only way in: a code, one phone per person) ----------
 
-export const pairingPurpose = pgEnum("pairing_purpose", ["setup", "recovery"]);
+export const pairingPurpose = pgEnum("pairing_purpose", ["setup", "recovery", "invite"]);
 
 /**
- * One-time codes printed by the server (first start, or the `pair` command) as a QR code.
- * Claiming one signs the phone in and signs out any previous phone.
+ * One-time codes shown as a QR code. setup: printed on first start, makes the owner.
+ * recovery: printed by the `pair` command for one user. invite: made in the app by a user,
+ * makes a new user. Claiming one signs that user's phone in and signs out their previous phone.
  */
 export const pairingTokens = pgTable("pairing_tokens", {
   id: id(),
   purpose: pairingPurpose("purpose").notNull(),
+  /** recovery: the user signing in again. */
+  forUserId: uuid("for_user_id").references(() => users.id, { onDelete: "cascade" }),
+  /** invite: who made it. */
+  createdBy: uuid("created_by").references(() => users.id, { onDelete: "cascade" }),
   /** SHA-256 of the token; the token itself is shown once. */
   tokenHash: text("token_hash").notNull().unique(),
   expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),

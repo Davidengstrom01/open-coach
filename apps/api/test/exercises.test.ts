@@ -64,7 +64,7 @@ describe.skipIf(!url)("exercise library (needs TEST_DATABASE_URL)", () => {
     cookie = `oc_session=${res.cookies.find((c) => c.name === "oc_session")!.value}`;
     const [u] = await db.select().from(users);
     ctx = { db, userId: u!.id, tz: "Europe/Stockholm", today: "2026-12-17" };
-    await db.insert(aiProviders).values({ kind: "anthropic", label: "Claude", model: "claude-haiku-5-5", apiKeyEnc: enc.encrypt("sk"), isDefault: true });
+    await db.insert(aiProviders).values({ userId: ctx.userId, kind: "anthropic", label: "Claude", model: "claude-haiku-5-5", apiKeyEnc: enc.encrypt("sk"), isDefault: true });
   });
   afterAll(async () => {
     await app?.close();

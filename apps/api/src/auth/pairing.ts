@@ -1,22 +1,28 @@
-import { isNull } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import QRCode from "qrcode";
 import { pairingTokens, type Db } from "@open-coach/db";
 import { randomToken, sha256 } from "../lib/crypto.js";
 
-type Purpose = "setup" | "recovery";
+export type Purpose = "setup" | "recovery" | "invite";
 
 const MINUTE = 60 * 1000;
 export const PAIRING_TTL_MS: Record<Purpose, number> = {
   setup: 7 * 24 * 60 * MINUTE,
   recovery: 15 * MINUTE,
+  invite: 24 * 60 * MINUTE,
 };
 
-/** Create a one-time pairing code, replacing any unused one. */
-export async function createPairingToken(db: Db, purpose: Purpose) {
-  await db.delete(pairingTokens).where(isNull(pairingTokens.usedAt));
+/**
+ * Create a one-time pairing code. A new setup code replaces unused setup codes; a new
+ * recovery code replaces that user's unused recovery codes. Invites stand on their own.
+ */
+export async function createPairingToken(db: Db, purpose: Purpose, opts: { forUserId?: string; createdBy?: string } = {}) {
+  if (purpose === "setup") await db.delete(pairingTokens).where(and(eq(pairingTokens.purpose, "setup"), isNull(pairingTokens.usedAt)));
+  if (purpose === "recovery" && opts.forUserId)
+    await db.delete(pairingTokens).where(and(eq(pairingTokens.purpose, "recovery"), eq(pairingTokens.forUserId, opts.forUserId), isNull(pairingTokens.usedAt)));
   const token = randomToken(24);
   const expiresAt = new Date(Date.now() + PAIRING_TTL_MS[purpose]);
-  await db.insert(pairingTokens).values({ purpose, tokenHash: sha256(token), expiresAt });
+  await db.insert(pairingTokens).values({ purpose, tokenHash: sha256(token), expiresAt, forUserId: opts.forUserId ?? null, createdBy: opts.createdBy ?? null });
   return { token, path: `/pair#${token}`, expiresAt };
 }
 
@@ -31,4 +37,3 @@ export async function pairingBanner(title: string, path: string, token: string, 
   }
   return lines.join("\n");
 }
-

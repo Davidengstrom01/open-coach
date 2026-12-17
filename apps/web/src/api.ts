@@ -1,6 +1,7 @@
 export interface User {
   id: string;
   displayName: string;
+  role?: "owner" | "member";
 }
 
 export class ApiError extends Error {

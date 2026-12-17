@@ -241,3 +241,8 @@ table.splits { width: 100%; border-collapse: collapse; font-size: 14px; }
 .small-head { margin: 0 0 4px; font-size: 13px; font-weight: 600; color: var(--muted); }
 .cues { white-space: pre-wrap; color: var(--ink); }
 .form-row.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+
+/* People */
+.invite { display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; }
+.invite img { border-radius: 12px; background: #fff; padding: 8px; }
+button.small-btn { height: 36px; padding: 0 12px; font-size: 14px; flex: none; }

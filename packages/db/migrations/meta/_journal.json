@@ -64,6 +64,13 @@
       "when": 1797494983397,
       "tag": "0008_exercises",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797496952737,
+      "tag": "0009_multi_user",
+      "breakpoints": true
     }
   ]
 }

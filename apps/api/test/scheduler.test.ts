@@ -73,7 +73,7 @@ describe.skipIf(!url)("scheduled check-ins, summaries and push (needs TEST_DATAB
     cookie = `oc_session=${res.cookies.find((c) => c.name === "oc_session")!.value}`;
     const [u] = await db.update(users).set({ timezone: TZ }).returning();
     userId = u!.id;
-    await db.insert(aiProviders).values({ kind: "anthropic", label: "Claude", model: "claude-haiku-5-5", apiKeyEnc: enc.encrypt("k"), isDefault: true });
+    await db.insert(aiProviders).values({ userId, kind: "anthropic", label: "Claude", model: "claude-haiku-5-5", apiKeyEnc: enc.encrypt("k"), isDefault: true });
     await db.insert(reminders).values([
       { userId, kind: "followup_am", label: "Morning plan", timeOfDay: "06:00" },
       { userId, kind: "followup_pm", label: "Evening follow-up", timeOfDay: "21:00" },

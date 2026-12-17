@@ -1,12 +1,13 @@
 # Installing open-coach
 
 open-coach runs on your own Linux server (home server, Raspberry Pi 5, NAS or VPS) or Mac with
-Docker Desktop, and pairs with one phone. Each install is fully separate: one server, one person,
-one phone.
+Docker Desktop. You set it up and become its owner; you can invite others, each with their own
+coach and data and one phone each.
 
 - [1. Install](#1-install)
 - [2. Reach it from your phone](#2-reach-it-from-your-phone)
 - [3. Pair your phone](#3-pair-your-phone)
+- [Invite other people](#invite-other-people)
 - [4. Connect an AI](#4-connect-an-ai)
 - [5. Connect Garmin (optional)](#5-connect-garmin-optional)
 - [6. Turn on notifications](#6-turn-on-notifications)
@@ -88,11 +89,25 @@ On iPhone, pair inside the installed app, not in Safari: the home-screen app kee
 **Need a new code?** (new phone, or signed out after 14 days without use)
 
 ```sh
-docker compose exec api node dist/cli.js pair
+docker compose exec api node dist/cli.js pair            # when you're the only user
+docker compose exec api node dist/cli.js pair Anna       # for someone else on the server
+docker compose exec api node dist/cli.js users           # who's on the server
 ```
 
-The code works once, for 15 minutes. Pairing a new phone signs out the old one. Having access to the
-server is what proves it's yours, so keep your phone's screen lock on.
+The code works once, for 15 minutes. Pairing a new phone signs out that person's old phone. Having
+access to the server is what proves who's who, so keep your phone's screen lock on.
+
+### Invite other people
+
+1. Add them to your Tailscale network (Tailscale admin console → Users → Invite, or share the
+   machine), so their phone can reach the server.
+2. In the app: gear → **People** → **Invite someone**. Let them scan the QR code with their phone's
+   camera, or send them the link. It works once, for 24 hours.
+3. They open the app from their home screen, enter their name and connect their own AI.
+
+Anyone on the server can invite the next person. Everyone has their own coach, chat, goals, Garmin,
+calendar and data; nobody can see anyone else's. Under **People**, the owner can remove someone,
+which deletes their account and all their data.
 
 ## 4. Connect an AI
 
@@ -178,4 +193,4 @@ docker compose logs api | grep -E '"level":(40|50)'   # warnings and errors only
 | The coach doesn't answer | Check the AI under gear → AI. The chat says when a key is wrong, out of credits or the model is retired |
 | Replies take very long | Local models are slow on small GPUs; a hosted model answers in seconds |
 | `clear` says `unknown terminal type` over SSH | Your terminal's type is missing on the server: `infocmp -x $TERM \| ssh <server> -- tic -x -` |
-| Signed out | Get a new code with `docker compose exec api node dist/cli.js pair` |
+| Signed out | Get a new code with `docker compose exec api node dist/cli.js pair <name>` |

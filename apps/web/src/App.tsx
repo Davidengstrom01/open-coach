@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import QRCode from "qrcode";
 import { api, errorText, type User } from "./api.ts";
 import { Chat } from "./Chat.tsx";
 import { ConnectAI, type AiStatus } from "./ConnectAI.tsx";
@@ -149,7 +150,7 @@ function Welcome({ needsSetup, onDone }: { needsSetup: boolean; onDone: (u: User
 
 /** Claim a pairing code; asks for a name when it creates a new person. */
 function Pair({ token, onDone }: { token: string; onDone: (u: User) => void }) {
-  const [info, setInfo] = useState<{ needsName: boolean } | null>(null);
+  const [info, setInfo] = useState<{ needsName: boolean; invitedBy?: string | null } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [name, setName] = useState("");
   const claim = useSubmit(
@@ -163,7 +164,7 @@ function Pair({ token, onDone }: { token: string; onDone: (u: User) => void }) {
     // A code works once: never claim it twice (StrictMode runs effects twice in dev).
     if (started.current) return;
     started.current = true;
-    api<{ needsName: boolean }>("/api/pair/inspect", { token })
+    api<{ needsName: boolean; invitedBy?: string | null }>("/api/pair/inspect", { token })
       .then((i) => {
         setInfo(i);
         if (!i.needsName) return api<{ user: User }>("/api/pair/claim", { token }).then((r) => done.current(r.user));
@@ -182,7 +183,11 @@ function Pair({ token, onDone }: { token: string; onDone: (u: User) => void }) {
   return (
     <Page title="Welcome to open-coach">
       <form className="card" onSubmit={claim.submit}>
-        <p>This phone is now paired with your server. What should the coach call you?</p>
+        <p>
+          {info.invitedBy
+            ? `${info.invitedBy} invited you. You'll get your own coach: nobody else on this server can see your chat or your data. What should the coach call you?`
+            : "This phone is now paired with your server. What should the coach call you?"}
+        </p>
         <Field label="Your name" value={name} onChange={setName} autoComplete="given-name" />
         {claim.error && <span className="error" role="alert">{claim.error}</span>}
         <button disabled={claim.busy}>Start</button>
@@ -235,6 +240,7 @@ function Home({ user, onSignOut }: { user: User; onSignOut: () => void }) {
       </div>
       <Garmin />
       <Notifications />
+      <People />
       <Calendar />
       <MapPrivacy />
       <div className="card">
@@ -247,7 +253,7 @@ function Home({ user, onSignOut }: { user: User; onSignOut: () => void }) {
       </div>
       <div className="card">
         <h2>This phone</h2>
-        <p>Signing out means pairing again with a code from the server: run <code>docker compose exec api node dist/cli.js pair</code>.</p>
+        <p>Signing out means pairing again with a code from the server: whoever runs it can type <code>docker compose exec api node dist/cli.js pair {user.displayName}</code>.</p>
         <button
           className="secondary"
           onClick={async () => {
@@ -260,6 +266,65 @@ function Home({ user, onSignOut }: { user: User; onSignOut: () => void }) {
         </button>
       </div>
     </Page>
+  );
+}
+
+interface Person { id: string; displayName: string; role: string; invitedBy: string | null; joined: string; isMe: boolean }
+
+/** Everyone on this server, invites, and (for the owner) removing people. */
+function People() {
+  const [d, setD] = useState<{ canRemove: boolean; people: Person[] } | null>(null);
+  const [invite, setInvite] = useState<{ url: string; qr: string; expiresAt: string } | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  const load = () => api<{ canRemove: boolean; people: Person[] }>("/api/people").then(setD, (e) => setMsg(errorText(e)));
+  useEffect(() => {
+    void load();
+  }, []);
+  const makeInvite = async () => {
+    setMsg(null);
+    try {
+      const r = await api<{ path: string; expiresAt: string }>("/api/invites", {});
+      const url = `${location.origin}${r.path}`;
+      setInvite({ url, qr: await QRCode.toDataURL(url, { margin: 1, width: 240 }), expiresAt: r.expiresAt });
+    } catch (e) {
+      setMsg(errorText(e));
+    }
+  };
+  const remove = async (p: Person) => {
+    if (!confirm(`Remove ${p.displayName}? Their account, chat and all their data are deleted for good.`)) return;
+    await api(`/api/people/${p.id}`, undefined, "DELETE").then(load, (e) => setMsg(errorText(e)));
+  };
+  return (
+    <div className="card">
+      <h2>People</h2>
+      <p>Everyone has their own coach and data; nobody can see anyone else's. To join, they need to be on your Tailscale network and scan an invite.</p>
+      {d && (
+        <ul className="list">
+          {d.people.map((p) => (
+            <li key={p.id} className="list-row static">
+              <span className="list-main">
+                <strong>{p.displayName}{p.isMe ? " (you)" : ""}</strong>
+                <span className="muted">{p.role === "owner" ? "Owner" : p.invitedBy ? `Invited by ${p.invitedBy}` : "Member"}</span>
+              </span>
+              {d.canRemove && !p.isMe && <button className="secondary danger small-btn" onClick={() => void remove(p)}>Remove</button>}
+            </li>
+          ))}
+        </ul>
+      )}
+      {invite ? (
+        <div className="invite">
+          <img src={invite.qr} alt="Invite QR code" width={200} height={200} />
+          <p className="small">Let the new person scan this with their phone camera, or send them the link. It works once, until {new Date(invite.expiresAt).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })}.</p>
+          <div className="row">
+            <button className="secondary" onClick={() => navigator.clipboard.writeText(invite.url).then(() => setMsg("Link copied."), () => setMsg(invite.url))}>Copy link</button>
+            <button className="secondary" onClick={() => setInvite(null)}>Done</button>
+          </div>
+        </div>
+      ) : (
+        <button onClick={() => void makeInvite()}>Invite someone</button>
+      )}
+      {msg && <p className="small">{msg}</p>}
+    </div>
   );
 }
 

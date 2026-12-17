@@ -154,7 +154,7 @@ describe.skipIf(!url)("seasons, events and the weekly review (needs TEST_DATABAS
     await db.insert(reminders).values({ userId: ctx.userId, kind: "weekly_review", label: "Weekly review", timeOfDay: "19:00", days: [7] });
 
     const enc = new Encryptor(Buffer.alloc(32, 6).toString("base64"));
-    await db.insert(aiProviders).values({ kind: "anthropic", label: "Claude", model: "claude-haiku-5-5", apiKeyEnc: enc.encrypt("sk-test"), isDefault: true });
+    await db.insert(aiProviders).values({ userId: (await db.select().from(users))[0]!.id, kind: "anthropic", label: "Claude", model: "claude-haiku-5-5", apiKeyEnc: enc.encrypt("sk-test"), isDefault: true });
     const asked: string[] = [];
     const fake: RunTurn = async (_cfg, _ctx, text, exec) => {
       asked.push(text);

@@ -108,7 +108,7 @@ export async function runDailySummaries(deps: JobDeps, now = new Date()): Promis
     const l = logs as { meals: unknown[]; training: unknown[]; health: unknown };
     if (!chat.length && !l.meals.length && !l.training.length && !l.health) continue;
 
-    const cfg = await providerConfig(db, deps.enc);
+    const cfg = await providerConfig(db, deps.enc, u.id);
     if (!cfg) continue;
     const transcript = chat
       .map((m) => (m.role === "tool" ? (m.receipt ? `[${m.receipt}]` : "") : m.role === "event" ? "" : `${m.role}: ${m.content}`))

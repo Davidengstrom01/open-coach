@@ -71,7 +71,7 @@ describe.skipIf(!url)("coach chat (needs TEST_DATABASE_URL)", () => {
     const res = await send("hello");
     expect(res.statusCode).toBe(409);
     expect(res.json()).toEqual({ error: "no_ai" });
-    await db.insert(aiProviders).values({ kind: "anthropic", label: "Claude", model: "claude-haiku-5-5", apiKeyEnc: enc.encrypt("sk-test"), isDefault: true });
+    await db.insert(aiProviders).values({ userId: (await db.select().from(users))[0]!.id, kind: "anthropic", label: "Claude", model: "claude-haiku-5-5", apiKeyEnc: enc.encrypt("sk-test"), isDefault: true });
   });
 
   it("chats, saves the phone's time zone, and starts goal setup for a new user", async () => {

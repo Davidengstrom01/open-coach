@@ -38,11 +38,11 @@ export async function aiRoutes(app: FastifyInstance, deps: AiDeps) {
     if (!req.user) return reply.code(401).send({ error: "not_signed_in" });
   };
 
-  const current = async () => (await db.select().from(aiProviders).where(eq(aiProviders.isDefault, true)).limit(1))[0] ?? null;
+  const current = async (userId: string) => (await db.select().from(aiProviders).where(eq(aiProviders.userId, userId)).limit(1))[0] ?? null;
 
-  /** What the phone may know: never the key itself. */
-  const status = async () => {
-    const p = await current();
+  /** What the phone may know: never the key itself. Each user has their own AI. */
+  const status = async (req: FastifyRequest) => {
+    const p = await current(req.user!.id);
     if (!p) return { configured: false as const };
     const key = p.apiKeyEnc ? enc.decrypt(p.apiKeyEnc) : null;
     return {
@@ -89,8 +89,9 @@ export async function aiRoutes(app: FastifyInstance, deps: AiDeps) {
     if ("error" in r) return reply.code(400).send(r);
     if (!r.models.includes(b.model)) return reply.code(400).send({ error: "unknown_model" });
     await db.transaction(async (tx) => {
-      await tx.delete(aiProviders);
+      await tx.delete(aiProviders).where(eq(aiProviders.userId, req.user!.id));
       await tx.insert(aiProviders).values({
+        userId: req.user!.id,
         kind: b.kind,
         label: b.kind === "openai_compatible" && b.baseUrl?.trim() === localOllama()?.baseUrl ? "Ollama on this server" : PROVIDER_LABEL[b.kind],
         baseUrl: b.kind === "openai_compatible" ? b.baseUrl!.trim() : null,
@@ -99,6 +100,6 @@ export async function aiRoutes(app: FastifyInstance, deps: AiDeps) {
         isDefault: true,
       });
     });
-    return status();
+    return status(req);
   });
 }
