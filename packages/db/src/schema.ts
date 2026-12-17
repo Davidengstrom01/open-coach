@@ -688,3 +688,45 @@ export const exerciseTargets = pgTable(
   },
   (t) => [index("exercise_targets_ex_idx").on(t.exerciseId, t.createdAt)],
 );
+
+// ---------- Friends and joint workouts ----------
+
+/** A friendship between two people on the server: pending until the other accepts. */
+export const friendships = pgTable(
+  "friendships",
+  {
+    id: id(),
+    requesterId: uuid("requester_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    addresseeId: uuid("addressee_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    status: text("status").notNull().default("pending"), // pending | accepted
+    createdAt: createdAt(),
+    respondedAt: timestamp("responded_at", { withTimezone: true }),
+  },
+  (t) => [uniqueIndex("friendships_pair_idx").on(t.requesterId, t.addresseeId)],
+);
+
+/**
+ * A session two friends do together, proposed by one person's coach. Each person gets their own
+ * version (own weights, paces, goal); it lands in both plans when the friend accepts.
+ */
+export const jointSessions = pgTable(
+  "joint_sessions",
+  {
+    id: id(),
+    fromUserId: uuid("from_user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    toUserId: uuid("to_user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    date: date("date").notNull(),
+    sport: text("sport").notNull(),
+    title: text("title").notNull(),
+    /** The shared outline both do together. */
+    plan: text("plan").notNull(),
+    fromDetails: text("from_details"),
+    toDetails: text("to_details"),
+    fromGoalId: uuid("from_goal_id").references(() => goals.id, { onDelete: "set null" }),
+    toGoalId: uuid("to_goal_id").references(() => goals.id, { onDelete: "set null" }),
+    status: text("status").notNull().default("proposed"), // proposed | accepted | declined | cancelled
+    createdAt: createdAt(),
+    respondedAt: timestamp("responded_at", { withTimezone: true }),
+  },
+  (t) => [index("joint_sessions_to_idx").on(t.toUserId, t.status)],
+);

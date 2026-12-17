@@ -1,9 +1,10 @@
 import { and, desc, eq, gt, gte, inArray, lt } from "drizzle-orm";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { auditLog, healthDays, images, messages, plannedSessions, trainingSessions, users, type Db } from "@open-coach/db";
+import { auditLog, healthDays, images, jointSessions, messages, plannedSessions, trainingSessions, users, type Db } from "@open-coach/db";
 import type { Encryptor } from "../lib/crypto.js";
 import { undoWrite } from "./audit.js";
 import { seasonOverview } from "./season.js";
+import { friendsOverview } from "../friends/friends.js";
 import { activeGoalsWithProgress } from "../goals/progress.js";
 import { buildContext } from "./context.js";
 import { LlmError, type RunTurn } from "./llm.js";
@@ -28,13 +29,13 @@ export interface ChatMessage {
   /** A photo the user sent with this message. */
   imageId?: string;
   /** A button on a receipt: send a prepared workout to the watch. */
-  action?: { type: "send_workout"; plannedSessionId: string; sent: boolean };
+  action?: { type: "send_workout"; plannedSessionId: string; sent: boolean } | { type: "joint"; jointId: string; status: string };
   /** Set on messages the coach sent on its own: morning plan, evening follow-up, reminder. */
-  kind?: "followup_am" | "followup_pm" | "reminder";
+  kind?: "followup_am" | "followup_pm" | "reminder" | "weekly_review";
 }
 
 
-function toChat(m: MessageRow, undone: Set<string>, sent: Map<string, boolean> = new Map()): ChatMessage | null {
+function toChat(m: MessageRow, undone: Set<string>, sent: Map<string, boolean> = new Map(), joint: Map<string, string> = new Map()): ChatMessage | null {
   if (m.role === "tool") {
     if (!m.receipt) return null;
     const out: ChatMessage = { id: m.id, role: "receipt", text: m.receipt, at: m.createdAt.toISOString(), ...(m.toolCallId && { auditId: m.toolCallId, undone: undone.has(m.toolCallId) }) };
@@ -42,12 +43,24 @@ function toChat(m: MessageRow, undone: Set<string>, sent: Map<string, boolean> =
       const id = (JSON.parse(m.content || "{}") as { planned_session_id?: string }).planned_session_id;
       if (id) out.action = { type: "send_workout", plannedSessionId: id, sent: sent.get(id) ?? false };
     }
+    if (m.toolName === "joint_session") {
+      const id = (JSON.parse(m.content || "{}") as { joint_id?: string }).joint_id;
+      if (id && joint.has(id)) out.action = { type: "joint", jointId: id, status: joint.get(id)! };
+    }
     return out;
   }
   if (m.role === "event" || (!m.content && !Array.isArray(m.attachments))) return null;
-  const proactive = m.kind === "followup_am" || m.kind === "followup_pm" || m.kind === "reminder";
+  const proactive = m.kind === "followup_am" || m.kind === "followup_pm" || m.kind === "reminder" || m.kind === "weekly_review";
   const imageId = Array.isArray(m.attachments) ? (m.attachments as { type: string; id: string }[]).find((a) => a.type === "image")?.id : undefined;
   return { id: m.id, role: m.role, text: m.content, at: m.createdAt.toISOString(), ...(proactive && { kind: m.kind as ChatMessage["kind"] }), ...(imageId && { imageId }) };
+}
+
+/** Where each joint-session invite in these messages stands (proposed, accepted, declined). */
+async function jointStatus(db: Db, rows: MessageRow[]) {
+  const ids = rows.filter((r) => r.toolName === "joint_session").map((r) => (JSON.parse(r.content || "{}") as { joint_id?: string }).joint_id).filter((x): x is string => !!x);
+  if (!ids.length) return new Map<string, string>();
+  const js = await db.select({ id: jointSessions.id, status: jointSessions.status }).from(jointSessions).where(inArray(jointSessions.id, ids));
+  return new Map(js.map((j) => [j.id, j.status]));
 }
 
 async function undoneSet(db: Db, rows: MessageRow[]) {
@@ -92,8 +105,9 @@ export async function chatRoutes(app: FastifyInstance, deps: ChatDeps) {
         .limit(limit);
       const undone = await undoneSet(db, rows);
       const sent = await sentSet(db, req.user!.id, rows);
+      const joint = await jointStatus(db, rows);
       return {
-        messages: rows.reverse().map((r) => toChat(r, undone, sent)).filter(Boolean),
+        messages: rows.reverse().map((r) => toChat(r, undone, sent, joint)).filter(Boolean),
         hasMore: rows.length === limit,
       };
     },
@@ -203,6 +217,7 @@ export async function chatRoutes(app: FastifyInstance, deps: ChatDeps) {
       strength: { sessions7d: week.filter((s) => s.sport === "strength").length, lastDate: week.filter((s) => s.sport === "strength").map((s) => s.date).sort().at(-1) ?? null },
       health: { weightKg: weight?.w ?? null, restingHr: health?.restingHr ?? null, hrvMs: health?.hrvMs ?? null, sleepH: health?.sleepS ? Math.round((health.sleepS / 3600) * 10) / 10 : null },
       goals: await goalsTile(db, u.id, today),
+      friends: await friendsOverview(db, u.id).then((o) => ({ count: o.friends.length, requests: o.incoming.length })),
     };
   });
 }

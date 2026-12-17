@@ -7,7 +7,7 @@ import { Dashboard, type Area } from "./Dashboards.tsx";
 import { disablePush, enablePush, pushState, type PushState } from "./push.ts";
 
 type View = "chat" | "settings" | Area;
-const VIEWS: View[] = ["chat", "settings", "goals", "training", "strength", "diet", "health"];
+const VIEWS: View[] = ["chat", "settings", "goals", "training", "strength", "diet", "health", "friends"];
 
 /** In-app views live in the URL hash (#training), so the phone's back button and links work. */
 function useView() {
@@ -241,6 +241,7 @@ function Home({ user, onSignOut }: { user: User; onSignOut: () => void }) {
       <Garmin />
       <Notifications />
       <People />
+      <Sharing />
       <Calendar />
       <MapPrivacy />
       <div className="card">
@@ -292,8 +293,55 @@ function Home({ user, onSignOut }: { user: User; onSignOut: () => void }) {
 interface Person { id: string; displayName: string; role: string; invitedBy: string | null; joined: string; isMe: boolean }
 
 /** Everyone on this server, invites, and (for the owner) removing people. */
+interface FriendsState {
+  friends: { id: string; name: string }[];
+  incoming: { requestId: string; userId: string; name: string }[];
+  outgoing: { requestId: string; userId: string; name: string }[];
+  sharing: { goals: boolean; events: boolean; training: boolean; joint: boolean };
+}
+
+/** What you share with friends, all off until switched on. */
+function Sharing() {
+  const [f, setF] = useState<FriendsState | null>(null);
+  useEffect(() => {
+    api<FriendsState>("/api/friends").then(setF, () => setF(null));
+  }, []);
+  if (!f) return null;
+  const set = async (k: keyof FriendsState["sharing"], v: boolean) => {
+    const next = { ...f.sharing, [k]: v };
+    setF({ ...f, sharing: await api<FriendsState["sharing"]>("/api/friends/sharing", next, "PUT") });
+  };
+  const rows: [keyof FriendsState["sharing"], string, string][] = [
+    ["goals", "Goals and progress", "goal titles, sub-goals and how far along you are"],
+    ["events", "Events and races", "dates, priorities and results"],
+    ["training", "Training summary", "sessions and minutes per week, and recent sessions (no notes or health data)"],
+    ["joint", "Allow joint workouts", "a friend's coach may use your goals, exercise targets and recent sessions to build a session for you both; nothing extra shows on your profile"],
+  ];
+  return (
+    <div className="card">
+      <h2>Share with friends</h2>
+      <p>Only friends see this, and only what you switch on. Your chat, health and food are never shared.</p>
+      {rows.map(([k, label, what]) => (
+        <label key={k} className="check">
+          <input type="checkbox" checked={f.sharing[k]} onChange={(e) => void set(k, e.target.checked)} />
+          <span><strong className="ink">{label}</strong>: {what}</span>
+        </label>
+      ))}
+    </div>
+  );
+}
+
 function People() {
   const [d, setD] = useState<{ canRemove: boolean; people: Person[] } | null>(null);
+  const [fr, setFr] = useState<FriendsState | null>(null);
+  const loadFriends = () => api<FriendsState>("/api/friends").then(setFr, () => setFr(null));
+  useEffect(() => {
+    void loadFriends();
+  }, []);
+  const friendAct = async (fn: () => Promise<unknown>) => {
+    setMsg(null);
+    await fn().then(loadFriends, (e) => setMsg(errorText(e)));
+  };
   const [invite, setInvite] = useState<{ url: string; qr: string; expiresAt: string } | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const load = () => api<{ canRemove: boolean; people: Person[] }>("/api/people").then(setD, (e) => setMsg(errorText(e)));
@@ -317,7 +365,7 @@ function People() {
   return (
     <div className="card">
       <h2>People</h2>
-      <p>Everyone has their own coach and data; nobody can see anyone else's. To join, they need to be on your Tailscale network and scan an invite.</p>
+      <p>Everyone has their own coach and data. Nobody sees anyone else's unless they share it with friends (below). To join, people need to be on your Tailscale network and scan an invite.</p>
       {d && (
         <ul className="list">
           {d.people.map((p) => (
@@ -326,6 +374,21 @@ function People() {
                 <strong>{p.displayName}{p.isMe ? " (you)" : ""}</strong>
                 <span className="muted">{p.role === "owner" ? "Owner" : p.invitedBy ? `Invited by ${p.invitedBy}` : "Member"}</span>
               </span>
+              {!p.isMe && fr && (() => {
+                const incoming = fr.incoming.find((r) => r.userId === p.id);
+                if (fr.friends.some((x) => x.id === p.id))
+                  return <button className="secondary small-btn" onClick={() => confirm(`Stop being friends with ${p.displayName}?`) && void friendAct(() => api(`/api/friends/${p.id}`, undefined, "DELETE"))}>Friends ✓</button>;
+                if (incoming)
+                  return (
+                    <span className="row">
+                      <button className="small-btn" onClick={() => void friendAct(() => api(`/api/friends/requests/${incoming.requestId}`, { accept: true }))}>Accept</button>
+                      <button className="secondary small-btn" onClick={() => void friendAct(() => api(`/api/friends/requests/${incoming.requestId}`, { accept: false }))}>Decline</button>
+                    </span>
+                  );
+                if (fr.outgoing.some((r) => r.userId === p.id))
+                  return <button className="secondary small-btn" onClick={() => void friendAct(() => api(`/api/friends/${p.id}`, undefined, "DELETE"))}>Requested</button>;
+                return <button className="secondary small-btn" onClick={() => void friendAct(() => api(`/api/friends/${p.id}`, {}))}>Add friend</button>;
+              })()}
               {d.canRemove && !p.isMe && <button className="secondary danger small-btn" onClick={() => void remove(p)}>Remove</button>}
             </li>
           ))}

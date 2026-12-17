@@ -107,7 +107,9 @@ access to the server is what proves who's who, so keep your phone's screen lock 
    so they can start chatting right away; they can connect their own under gear → AI.
 
 Anyone on the server can invite the next person. Everyone has their own coach, chat, goals, Garmin,
-calendar and data; nobody can see anyone else's. Sharing your AI means you pay for their messages;
+calendar and data; nobody sees anyone else's unless they become friends (gear → People → Add friend)
+and share it (gear → Share with friends: goals, events, training summary, joint workouts; all off by
+default). Sharing your AI means you pay for their messages;
 your key is never shown to them. Switch it off under gear → AI ("Let people without their own AI use
 mine"), and they'll be asked to connect their own. Under **People**, the owner can remove someone,
 which deletes their account and all their data.

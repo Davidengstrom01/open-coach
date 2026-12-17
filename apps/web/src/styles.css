@@ -267,3 +267,10 @@ label.check input { width: 20px; height: 20px; flex: none; margin-top: 1px; acce
 .sub-track { display: block; height: 6px; border-radius: 3px; background: #e9ebe7; overflow: hidden; }
 .sub-track > span { display: block; height: 100%; background: var(--accent); min-width: 3px; }
 .for-goal { font-size: 12px; font-weight: 600; color: var(--accent); }
+.sub-row.static { cursor: default; }
+.friend-sub { display: block; }
+.joint-plan { white-space: pre-wrap; font-size: 14px; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin: 6px 0 0; }
+button.muted-link { color: var(--muted); }
+.receipt:has(.joint-actions) { flex-wrap: wrap; }
+.joint-actions { flex-basis: 100%; display: flex; gap: 14px; padding-left: 20px; }
+.receipt:has(.joint-actions) > span:not(.joint-actions) { flex: 1 1 0; min-width: 0; }

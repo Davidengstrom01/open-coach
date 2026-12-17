@@ -20,6 +20,7 @@ import { seasonFacts, seasonOverview } from "./season.js";
 import { currentTargets, nextStepText, targetText } from "../exercises/library.js";
 import { goalProgress, rollUp, type Progress } from "../goals/progress.js";
 import { prioritiesText, trainingPriorities } from "../goals/priorities.js";
+import { friendsOverview } from "../friends/friends.js";
 
 type GoalRow = typeof goals.$inferSelect;
 
@@ -81,6 +82,7 @@ How you work:
 - New user with no goal: learn their sport, goal, deadline, schedule and background over a few short messages, then save the goal, profile and sensible nutrition targets, and propose a simple first week.
 - Settings and reminders are changed by asking you: use set_reminder and the other tools.
 - Use remember only for lasting facts the logs can't hold. Use forget when a saved fact is outdated.
+- Friends: the user can train with friends on this server. For a joint session, agree the day and idea with the user, call get_friend_for_joint, then propose_joint_session with one shared outline and each person's own weights and paces from their own targets, serving a goal of each. Never share or comment on a friend's data beyond what the session needs.
 - Training serves the goals. Every session you recommend or plan comes from the Training priorities: the goals and sub-goals most in need first, the next A event and the current phase's focus and hours. Give each session the goal_id it trains for and say in a few words which goal it moves forward. Train sub-goals that are behind or never trained before ones on track; don't let any goal go untrained for weeks. Without goals, help set one before planning much.
 - The plan is yours to keep up to date. When the user moves, skips or swaps a session, or recovery is poor, change it with update_planned_session (say why). When they log a planned session, pass its planned_session_id. Before a new week starts, write it with plan_week.
 - Watch workouts: when Garmin is connected and a session has structure (intervals, swim sets, strength sets), prepare it with prepare_watch_workout (for the morning plan, prepare today's session). Nothing is sent until the user taps "Send to watch", so say that briefly; mention any exercise Garmin renamed.
@@ -143,6 +145,10 @@ export async function buildContext(db: Db, userId: string): Promise<CoachContext
 
   const season = await seasonOverview(db, userId, today);
   const priorities = await trainingPriorities(db, userId, today);
+  const fo = await friendsOverview(db, userId);
+  const friendsLine = fo.friends.length
+    ? `Friends: ${fo.friends.map((f) => `${f.name}${f.shares.joint ? " (joint workouts allowed)" : ""}`).join(", ")}`
+    : null;
   const goalTitle = new Map(activeGoals.map((g) => [g.id, g.title]));
   const exRows = await db.select().from(exercises).where(and(eq(exercises.userId, userId), eq(exercises.archived, false))).orderBy(asc(exercises.name));
   const exTargets = await currentTargets(db, exRows.map((e) => e.id));
@@ -176,6 +182,7 @@ export async function buildContext(db: Db, userId: string): Promise<CoachContext
       ? "Active goals (sub-goals indented under their goal):\n" + goalLines(activeGoals, progress, goalEvents).join("\n")
       : "Active goals: none yet. Start with goal setup.",
     prioritiesText(priorities),
+    friendsLine,
     seasonFacts(season),
     exerciseLines.length ? "Exercise targets (library):\n" + exerciseLines.join("\n") : "Exercise library: empty. Add exercises as you recommend them.",
     lastReview ? `Last weekly review (${localDate(tz, lastReview.createdAt)}): ${lastReview.content.length > 700 ? `${lastReview.content.slice(0, 700)}…` : lastReview.content}` : null,

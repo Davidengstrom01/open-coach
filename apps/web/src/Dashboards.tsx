@@ -2,10 +2,11 @@ import { useEffect, useState, type ReactNode } from "react";
 import { api, errorText } from "./api.ts";
 import { BarChart, LineChart, Progress, sportColor, StackedWeeks } from "./charts.tsx";
 import { Session } from "./Session.tsx";
+import { Friends } from "./Friends.tsx";
 import { Rich } from "./format.tsx";
 import { ExerciseList, ExercisePage } from "./Exercises.tsx";
 
-export type Area = "goals" | "training" | "strength" | "diet" | "health";
+export type Area = "goals" | "training" | "strength" | "diet" | "health" | "friends";
 
 const shortDate = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
 const weekday = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString([], { weekday: "narrow" });
@@ -26,6 +27,7 @@ const showResult = (r: { value: number; unit: string }) => (r.unit === "s" ? mms
 
 const ASK: Record<Area, string> = {
   goals: "About my goals: ",
+  friends: "About training with friends: ",
   training: "About my training: ",
   strength: "About my strength progress: ",
   diet: "About my food today: ",
@@ -46,6 +48,7 @@ export function Dashboard({ area, onBack, onAsk }: { area: Area; onBack: () => v
       </header>
       <div className="dash-body">
         {area === "goals" && <Goals onAsk={onAsk} />}
+        {area === "friends" && <Friends onAsk={onAsk} />}
         {area === "training" && <Training />}
         {area === "strength" && <Strength onAsk={onAsk} />}
         {area === "diet" && <Diet onAsk={onAsk} />}

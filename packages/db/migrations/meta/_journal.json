@@ -85,6 +85,13 @@
       "when": 1797502893436,
       "tag": "0011_session_goal",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1797503874027,
+      "tag": "0012_friends",
+      "breakpoints": true
     }
   ]
 }

@@ -16,6 +16,8 @@ import { calendarRoutes } from "./calendar/routes.js";
 import { goalRoutes } from "./goals/routes.js";
 import { sessionRoutes } from "./dashboards/session.js";
 import { exerciseRoutes } from "./exercises/routes.js";
+import { friendRoutes } from "./friends/routes.js";
+import { configureFriends } from "./friends/friends.js";
 import { configureGarmin } from "./garmin/sync.js";
 import { Pusher } from "./push/push.js";
 import { pushRoutes } from "./push/routes.js";
@@ -66,7 +68,10 @@ export async function buildApp(opts: AppOptions) {
   const garmin = opts.garmin ?? new HttpGarminBridge();
   configureGarmin({ db: opts.db, enc: opts.enc, bridge: garmin });
   await garminRoutes(app, { db: opts.db, enc: opts.enc, bridge: garmin });
-  await pushRoutes(app, { db: opts.db, enc: opts.enc, pusher: opts.pusher ?? new Pusher(opts.db, opts.enc) });
+  const pusher = opts.pusher ?? new Pusher(opts.db, opts.enc);
+  await pushRoutes(app, { db: opts.db, enc: opts.enc, pusher });
+  configureFriends({ notify: async (userId, title, body) => void (await pusher.notify(userId, { title, body, url: "/", tag: "friends" })) });
+  await friendRoutes(app, { db: opts.db });
 
   return app;
 }

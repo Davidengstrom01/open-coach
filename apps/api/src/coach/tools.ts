@@ -30,6 +30,17 @@ import { addDays } from "./time.js";
 import { forPortion, hasFoods, searchFoods } from "../food/search.js";
 import { PHASE_KINDS, seasonOverview } from "./season.js";
 import { ownGoal, uncovered } from "../goals/priorities.js";
+import { friendsOverview, jointData, proposeJoint, sharingOf } from "../friends/friends.js";
+
+/** One of the user's accepted friends, by name (case-insensitive) or id. */
+async function findFriend(ctx: ToolContext, who: string): Promise<{ id: string; name: string } | { error: string }> {
+  const o = await friendsOverview(ctx.db, ctx.userId);
+  const w = who.trim().toLowerCase();
+  const hit = o.friends.filter((f) => f.id === who || f.name.toLowerCase() === w || f.name.toLowerCase().startsWith(w));
+  if (hit.length === 1) return { id: hit[0]!.id, name: hit[0]!.name };
+  if (!o.friends.length) return { error: "The user has no friends on this server yet. They add friends in Settings → People." };
+  return { error: `No single friend called "${who}". Friends: ${o.friends.map((f) => f.name).join(", ")}` };
+}
 import { weekSummary } from "./week.js";
 import { applyProgression, currentTargets, exerciseHistory, exKey, findExercise, findOrCreate, nextStepText, targetText } from "../exercises/library.js";
 
@@ -1041,6 +1052,72 @@ export const TOOLS: ToolDef[] = [
         .returning();
       const auditId = await recordWrite(ctx.db, { userId: ctx.userId, tool: "set_exercise_target", table: "exercise_targets", action: "create", before: null, after: row! });
       return { result: { saved: true, target: targetText(row!), next: nextStepText(row!) }, receipt: parts(`Target · ${ex.name}`, targetText(row!)), auditId };
+    },
+  },
+  {
+    name: "get_friends",
+    description: "The user's friends on this server, what each shares, and whether they allow joint workouts.",
+    input_schema: { type: "object", properties: {}, additionalProperties: false },
+    run: async (ctx) => {
+      const o = await friendsOverview(ctx.db, ctx.userId);
+      return { result: { friends: o.friends.map((f) => ({ id: f.id, name: f.name, shares: f.shares })), pending_requests: o.incoming.map((r) => r.name) } };
+    },
+  },
+  {
+    name: "get_friend_for_joint",
+    description:
+      "What you need to build a session the user and a friend do together: the friend's goals by need, phase, next A event, exercise targets and last 14 days of training. " +
+      "Only works for friends who allow joint workouts. Use it only to build a joint session; don't repeat their data to the user beyond what the session needs.",
+    input_schema: { type: "object", required: ["friend"], properties: { friend: str("The friend's name or id") }, additionalProperties: false },
+    run: async (ctx, i) => {
+      const f = await findFriend(ctx, i.friend);
+      if ("error" in f) return { result: f };
+      const data = await jointData(ctx.db, f.id, ctx.today);
+      if (!data) return { result: { error: `${f.name} doesn't allow joint workouts. They can switch it on in Settings → People.` } };
+      return { result: data };
+    },
+  },
+  {
+    name: "propose_joint_session",
+    description:
+      "Propose a session the user and a friend do together. One shared outline (what you do side by side), plus each person's own version: their weights, paces and volume from their own targets and goals. " +
+      "The friend gets it in their chat and accepts or declines; on accept it lands in both plans. Agree the day and the idea with the user first. Build it from get_friend_for_joint and the user's own priorities.",
+    input_schema: {
+      type: "object",
+      required: ["friend", "date", "sport", "title", "plan"],
+      properties: {
+        friend: str("The friend's name or id"),
+        date: { ...DATE, description: "YYYY-MM-DD" },
+        sport: str("e.g. strength, swimming, running, swimrun"),
+        title: str("Short name, e.g. 'Open-water swim + run'"),
+        plan: str("The shared outline: warm-up, main set, cool-down, done together"),
+        for_user: str("The user's own version: weights, paces, reps for them"),
+        for_friend: str("The friend's own version: weights, paces, reps for them"),
+        user_goal_id: str("The user's goal or sub-goal this serves"),
+        friend_goal_id: str("The friend's goal or sub-goal this serves (from get_friend_for_joint)"),
+      },
+      additionalProperties: false,
+    },
+    run: async (ctx, i) => {
+      const f = await findFriend(ctx, i.friend);
+      if ("error" in f) return { result: f };
+      if (!(await sharingOf(ctx.db, f.id)).joint) return { result: { error: `${f.name} doesn't allow joint workouts.` } };
+      if (i.date < ctx.today) return { result: { error: "Pick today or a later date." } };
+      const myGoal = await ownGoal(ctx.db, ctx.userId, i.user_goal_id);
+      const theirGoal = await ownGoal(ctx.db, f.id, i.friend_goal_id);
+      if (myGoal === undefined || theirGoal === undefined) return { result: { error: "No such goal for that person." } };
+      const j = await proposeJoint(ctx.db, ctx.userId, {
+        toId: f.id,
+        date: i.date,
+        sport: i.sport,
+        title: i.title,
+        plan: i.plan,
+        fromDetails: i.for_user ?? null,
+        toDetails: i.for_friend ?? null,
+        fromGoalId: myGoal,
+        toGoalId: theirGoal,
+      } as Parameters<typeof proposeJoint>[2]);
+      return { result: { proposed: true, id: j.id, note: `Sent to ${f.name}; it lands in both plans when they accept.` }, receipt: `Invited ${f.name} · ${i.title} · ${i.date}` };
     },
   },
   {

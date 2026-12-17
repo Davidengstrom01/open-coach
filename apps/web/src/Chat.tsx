@@ -16,7 +16,7 @@ interface Msg {
   /** Local preview while the photo is uploading. */
   localImage?: string;
   kind?: "followup_am" | "followup_pm" | "reminder" | "weekly_review";
-  action?: { type: "send_workout"; plannedSessionId: string; sent: boolean };
+  action?: { type: "send_workout"; plannedSessionId: string; sent: boolean } | { type: "joint"; jointId: string; status: string };
 }
 
 const KIND_LABEL = { followup_am: "Morning plan", followup_pm: "Evening follow-up", reminder: "Reminder", weekly_review: "Weekly review" } as const;
@@ -27,6 +27,7 @@ interface Today {
   strength: { sessions7d: number; lastDate: string | null };
   health: { weightKg: number | null; restingHr: number | null; hrvMs: number | null; sleepH: number | null };
   goals: { total: number; measured: number; onTrack: number; nextEvent: { name: string; daysTo: number; priority: string } | null };
+  friends: { count: number; requests: number };
 }
 
 const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -66,6 +67,13 @@ function Tiles({ today, onOpen }: { today: Today | null; onOpen: (a: Area) => vo
       name: "Health",
       value: t?.health.weightKg ? `${t.health.weightKg} kg` : t?.health.restingHr ? `RHR ${t.health.restingHr}` : "–",
       note: [t?.health.sleepH && `${t.health.sleepH} h sleep`, t?.health.hrvMs && `HRV ${t.health.hrvMs}`].filter(Boolean).join(" · "),
+      bar: null,
+    },
+    {
+      area: "friends",
+      name: "Friends",
+      value: t ? `${t.friends.count} ${t.friends.count === 1 ? "friend" : "friends"}` : "–",
+      note: t?.friends.requests ? `${t.friends.requests} new ${t.friends.requests === 1 ? "request" : "requests"}` : "train together",
       bar: null,
     },
   ];
@@ -214,13 +222,36 @@ export function Chat({ onSettings, onOpen, draft }: { onSettings: () => void; on
   };
 
   const [sending2, setSending2] = useState<string | null>(null);
-  const sendWorkout = async (m: Msg) => {
-    if (!m.action) return;
-    setSending2(m.action.plannedSessionId);
+  const [jointPlan, setJointPlan] = useState<Record<string, { plan: string; yourPart: string | null }>>({});
+  const answerJoint = async (m: Msg, accept: boolean) => {
+    if (m.action?.type !== "joint") return;
+    const id = m.action.jointId;
+    setSending2(id);
     setError(null);
     try {
-      await api(`/api/garmin/workouts/${m.action.plannedSessionId}/send`, {});
-      setMsgs((all) => all.map((x) => (x.action?.plannedSessionId === m.action!.plannedSessionId ? { ...x, action: { ...x.action!, sent: true } } : x)));
+      const r = await api<{ status: string }>(`/api/joint/${id}`, { accept });
+      setMsgs((all) => all.map((x) => (x.action?.type === "joint" && x.action.jointId === id ? { ...x, action: { ...x.action, status: r.status } } : x)));
+      const more = await api<{ messages: Msg[] }>(`/api/chat/messages?after=${lastId.current}`);
+      setMsgs((all) => [...all, ...more.messages.filter((x) => !all.some((y) => y.id === x.id))]);
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setSending2(null);
+    }
+  };
+  const showJoint = async (id: string) => {
+    if (jointPlan[id]) return setJointPlan(({ [id]: _, ...rest }) => rest);
+    const r = await api<{ plan: string; yourPart: string | null }>(`/api/joint/${id}`).catch(() => null);
+    if (r) setJointPlan((all) => ({ ...all, [id]: r }));
+  };
+  const sendWorkout = async (m: Msg) => {
+    if (m.action?.type !== "send_workout") return;
+    const id = m.action.plannedSessionId;
+    setSending2(id);
+    setError(null);
+    try {
+      await api(`/api/garmin/workouts/${id}/send`, {});
+      setMsgs((all) => all.map((x) => (x.action?.type === "send_workout" && x.action.plannedSessionId === id ? { ...x, action: { ...x.action, sent: true } } : x)));
       const r = await api<{ messages: Msg[] }>(`/api/chat/messages?after=${lastId.current}`);
       setMsgs((all) => [...all, ...r.messages.filter((x) => !all.some((y) => y.id === x.id))]);
     } catch (err) {
@@ -307,7 +338,28 @@ export function Chat({ onSettings, onOpen, draft }: { onSettings: () => void; on
                         {sending2 === m.action.plannedSessionId ? "Sending…" : "Send to watch"}
                       </button>
                     ))}
+                  {m.action?.type === "joint" && (
+                    <span className="joint-actions">
+                      <button className="link" onClick={() => void showJoint((m.action as { jointId: string }).jointId)}>
+                        {jointPlan[m.action.jointId] ? "Hide plan" : "See plan"}
+                      </button>
+                      {m.action.status === "proposed" ? (
+                        <>
+                          <button className="link" disabled={sending2 === m.action.jointId} onClick={() => void answerJoint(m, true)}>Join</button>
+                          <button className="link muted-link" disabled={sending2 === m.action.jointId} onClick={() => void answerJoint(m, false)}>Can't make it</button>
+                        </>
+                      ) : (
+                        <span className="undone-label">{m.action.status === "accepted" ? "Joined" : m.action.status === "declined" ? "Declined" : m.action.status}</span>
+                      )}
+                    </span>
+                  )}
                 </div>
+                {m.action?.type === "joint" && jointPlan[m.action.jointId] && (
+                  <p className="joint-plan">
+                    {jointPlan[m.action.jointId]!.plan}
+                    {jointPlan[m.action.jointId]!.yourPart ? `\n\nYour part: ${jointPlan[m.action.jointId]!.yourPart}` : ""}
+                  </p>
+                )}
               </div>
             );
           return (

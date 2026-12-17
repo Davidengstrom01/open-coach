@@ -37,6 +37,10 @@ Dashboards above the chat show your progress.
 - **Route maps.** Outdoor workouts from Garmin open on an OpenStreetMap map in the training log, with
   per-km splits on moving time, climb, and elevation and heart rate along the route. The start and
   end of every route are hidden (200 m by default), so a screenshot never shows where you live.
+- **Friends.** Add friends among the people on your server and choose what they see: goals and
+  progress, events, a training summary. Ask your coach for a joint workout and it builds one session
+  for you both, each with your own weights and paces from your goals; it lands in both plans when
+  your friend joins. Chat, health and food are never shared.
 - **Calendar sync.** Planned sessions, events and season phases in your phone's calendar through a
   private subscription link, updated as the plan changes.
 - **Goals dashboard.** Goals can be tied to a race and broken into sub-goals ("Ötillö Utö under 2 h"
