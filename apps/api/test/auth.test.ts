@@ -90,14 +90,32 @@ describe.skipIf(!url)("pairing and people: one server, a few people, one phone e
     expect(JSON.stringify((await as(anna, "GET", "/api/dashboard/diet")).json())).toContain("Anna's lunch");
     expect(JSON.stringify((await as(owner, "GET", "/api/dashboard/diet")).json())).not.toContain("Anna's lunch");
 
-    // Each person connects their own AI.
-    expect((await as(anna, "GET", "/api/ai/status")).json()).toEqual({ configured: false });
+    // Before the owner has an AI, nobody has one.
+    expect((await as(anna, "GET", "/api/ai/status")).json()).toEqual({ configured: false, sharedAvailable: false });
     await as(owner, "PUT", "/api/ai/provider", { kind: "anthropic", apiKey: "sk-ant-owner-1234", model: "claude-haiku-5-5" });
-    expect((await as(owner, "GET", "/api/ai/status")).json().provider.keyHint).toBe("…1234");
-    expect((await as(anna, "GET", "/api/ai/status")).json()).toEqual({ configured: false });
+    expect((await as(owner, "GET", "/api/ai/status")).json()).toMatchObject({ sharing: true, provider: { keyHint: "…1234", sharedBy: null } });
+
+    // Everyone else uses the owner's AI, without ever seeing any of the key.
+    const shared = (await as(anna, "GET", "/api/ai/status")).json();
+    expect(shared).toMatchObject({ configured: true, provider: { label: "Claude (Anthropic)", model: "claude-haiku-5-5", keyHint: null, sharedBy: "David" } });
+    expect(JSON.stringify(shared)).not.toContain("1234");
+    const { providerConfig } = await import("../src/coach/turn.js");
+    const [a2] = await db.select().from(users).where(eq(users.displayName, "Anna"));
+    expect((await providerConfig(db, enc, a2!.id))?.apiKey).toBe("sk-ant-owner-1234"); // the server uses it on Anna's behalf
+
+    // Only the owner switches sharing; off means others need their own.
+    expect((await as(anna, "PUT", "/api/ai/sharing", { share: false })).statusCode).toBe(403);
+    expect((await as(owner, "PUT", "/api/ai/sharing", { share: false })).json().sharing).toBe(false);
+    expect((await as(anna, "GET", "/api/ai/status")).json()).toEqual({ configured: false, sharedAvailable: false });
+    await as(owner, "PUT", "/api/ai/sharing", { share: true });
+
+    // Anyone can connect their own instead, and go back to the shared one.
     await as(anna, "PUT", "/api/ai/provider", { kind: "anthropic", apiKey: "sk-ant-anna-5678", model: "claude-haiku-5-5" });
+    expect((await as(anna, "GET", "/api/ai/status")).json()).toMatchObject({ sharedAvailable: true, provider: { keyHint: "…5678", sharedBy: null } });
     expect((await as(owner, "GET", "/api/ai/status")).json().provider.keyHint).toBe("…1234"); // Anna's key didn't replace it
     expect(await db.select().from(aiProviders)).toHaveLength(2);
+    expect((await as(anna, "DELETE", "/api/ai/provider")).json().provider.sharedBy).toBe("David");
+    expect(await db.select().from(aiProviders)).toHaveLength(1);
   });
 
   it("only the owner removes people, never themselves, and removal deletes their data", async () => {

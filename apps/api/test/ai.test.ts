@@ -54,7 +54,7 @@ describe.skipIf(!url)("AI provider setup (needs TEST_DATABASE_URL)", () => {
   });
 
   it("starts unconfigured", async () => {
-    expect((await call("GET", "/api/ai/status")).json()).toEqual({ configured: false });
+    expect((await call("GET", "/api/ai/status")).json()).toEqual({ configured: false, sharing: true });
   });
 
   it("checks a key and lists models, default first", async () => {
@@ -74,7 +74,8 @@ describe.skipIf(!url)("AI provider setup (needs TEST_DATABASE_URL)", () => {
     expect(res.body).not.toContain(GOOD_KEY);
     expect(res.json()).toEqual({
       configured: true,
-      provider: { kind: "anthropic", label: "Claude (Anthropic)", model: "claude-haiku-5-5", baseUrl: null, keyHint: "…1234" },
+      sharing: true,
+      provider: { kind: "anthropic", label: "Claude (Anthropic)", model: "claude-haiku-5-5", baseUrl: null, keyHint: "…1234", sharedBy: null },
     });
     const [row] = await db.select().from(aiProviders);
     expect(row!.apiKeyEnc).toBeTruthy();

@@ -52,7 +52,8 @@ Dashboards above the chat show your progress.
   over Tailscale, or on your own domain.
 - **One server for you and the people you invite.** No emails or passwords: phones pair by scanning
   a QR code. Anyone on the server can invite the next person with a one-time QR code; everyone gets
-  their own coach, chat, data and AI, and nobody can see anyone else's. The owner can remove people.
+  their own coach, chat and data, and nobody can see anyone else's. They use the owner's AI unless
+  they connect their own. The owner can remove people.
 - **Secrets stay encrypted.** AI keys and Garmin sign-ins are entered in the app and stored encrypted.
   The only data that leaves your server is what you send to the AI you chose, and your Garmin sync.
 

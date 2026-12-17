@@ -4,7 +4,11 @@ import { api, errorText } from "./api.ts";
 export type ProviderKind = "anthropic" | "openai" | "openai_compatible" | "gemini";
 export interface AiStatus {
   configured: boolean;
-  provider?: { kind: ProviderKind; label: string; model: string; baseUrl: string | null; keyHint: string | null };
+  /** Owner only: whether others may use the owner's AI. */
+  sharing?: boolean;
+  /** Others only: whether the owner's AI is there to fall back on. */
+  sharedAvailable?: boolean;
+  provider?: { kind: ProviderKind; label: string; model: string; baseUrl: string | null; keyHint: string | null; sharedBy?: string | null };
 }
 
 type Choice = "anthropic" | "gemini" | "openai" | "ollama" | "other";

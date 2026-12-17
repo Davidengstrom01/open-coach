@@ -4,6 +4,7 @@ import type { Encryptor } from "../lib/crypto.js";
 import { buildContext } from "./context.js";
 import { canSeeImages, type LlmConfig, type RunTurn, type TurnImage } from "./llm.js";
 import { runTool } from "./tools.js";
+import { resolveProvider } from "../ai/resolve.js";
 
 export type MessageRow = typeof messages.$inferSelect;
 export type MessageKind = MessageRow["kind"];
@@ -33,7 +34,7 @@ export interface TurnOptions {
 
 /** The AI the coach uses, ready for the adapter, or null if none is set up. */
 export async function providerConfig(db: Db, enc: Encryptor, userId: string): Promise<LlmConfig | null> {
-  const [p] = await db.select().from(aiProviders).where(eq(aiProviders.userId, userId)).limit(1);
+  const p = (await resolveProvider(db, userId))?.row;
   return p ? { kind: p.kind, model: p.model, apiKey: p.apiKeyEnc ? enc.decrypt(p.apiKeyEnc) : null, baseUrl: p.baseUrl } : null;
 }
 
@@ -43,7 +44,7 @@ export async function providerConfig(db: Db, enc: Encryptor, userId: string): Pr
  */
 export async function coachTurn(o: TurnOptions): Promise<MessageRow[]> {
   if (busy.has(o.userId)) throw new BusyError();
-  const [provider] = await o.db.select().from(aiProviders).where(eq(aiProviders.userId, o.userId)).limit(1);
+  const provider = (await resolveProvider(o.db, o.userId))?.row;
   if (!provider) throw new NoAiError();
   if (o.image && !canSeeImages(provider)) throw new CantSeeImagesError();
   busy.add(o.userId);

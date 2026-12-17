@@ -103,10 +103,13 @@ access to the server is what proves who's who, so keep your phone's screen lock 
    machine), so their phone can reach the server.
 2. In the app: gear → **People** → **Invite someone**. Let them scan the QR code with their phone's
    camera, or send them the link. It works once, for 24 hours.
-3. They open the app from their home screen, enter their name and connect their own AI.
+3. They open the app from their home screen and enter their name. They use your AI by default,
+   so they can start chatting right away; they can connect their own under gear → AI.
 
 Anyone on the server can invite the next person. Everyone has their own coach, chat, goals, Garmin,
-calendar and data; nobody can see anyone else's. Under **People**, the owner can remove someone,
+calendar and data; nobody can see anyone else's. Sharing your AI means you pay for their messages;
+your key is never shown to them. Switch it off under gear → AI ("Let people without their own AI use
+mine"), and they'll be asked to connect their own. Under **People**, the owner can remove someone,
 which deletes their account and all their data.
 
 ## 4. Connect an AI

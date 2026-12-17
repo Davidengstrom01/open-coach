@@ -1,7 +1,8 @@
 import { eq } from "drizzle-orm";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { aiProviders, type Db } from "@open-coach/db";
+import { aiProviders, users, type Db } from "@open-coach/db";
 import type { Encryptor } from "../lib/crypto.js";
+import { ownerShares, resolveProvider, setOwnerSharing } from "./resolve.js";
 import { localOllama, PROVIDER_LABEL, ProviderCheckError, type ProviderConfig, type ProviderKind } from "./providers.js";
 
 export interface AiDeps {
@@ -38,16 +39,29 @@ export async function aiRoutes(app: FastifyInstance, deps: AiDeps) {
     if (!req.user) return reply.code(401).send({ error: "not_signed_in" });
   };
 
-  const current = async (userId: string) => (await db.select().from(aiProviders).where(eq(aiProviders.userId, userId)).limit(1))[0] ?? null;
+  /** Is there an owner's AI that others may use? */
+  const sharedAvailable = async () => {
+    const [owner] = await db.select().from(users).where(eq(users.role, "owner")).limit(1);
+    if (!owner || !(await ownerShares(db, owner.id))) return false;
+    return (await db.select().from(aiProviders).where(eq(aiProviders.userId, owner.id)).limit(1)).length > 0;
+  };
 
-  /** What the phone may know: never the key itself. Each user has their own AI. */
+  /**
+   * What the phone may know: never the key itself. A user without their own AI uses the owner's
+   * when the owner shares it; they see whose it is and the model, never even the key's last digits.
+   */
   const status = async (req: FastifyRequest) => {
-    const p = await current(req.user!.id);
-    if (!p) return { configured: false as const };
-    const key = p.apiKeyEnc ? enc.decrypt(p.apiKeyEnc) : null;
+    const me = req.user!;
+    const r = await resolveProvider(db, me.id);
+    const owner = me.role === "owner";
+    const sharing = owner ? { sharing: await ownerShares(db, me.id) } : { sharedAvailable: await sharedAvailable() };
+    if (!r) return { configured: false as const, ...sharing };
+    const p = r.row;
+    const key = !r.sharedBy && p.apiKeyEnc ? enc.decrypt(p.apiKeyEnc) : null;
     return {
       configured: true as const,
-      provider: { kind: p.kind, label: p.label, model: p.model, baseUrl: p.baseUrl, keyHint: key ? `…${key.slice(-4)}` : null },
+      ...sharing,
+      provider: { kind: p.kind, label: p.label, model: p.model, baseUrl: r.sharedBy ? null : p.baseUrl, keyHint: key ? `…${key.slice(-4)}` : null, sharedBy: r.sharedBy },
     };
   };
 
@@ -70,6 +84,23 @@ export async function aiRoutes(app: FastifyInstance, deps: AiDeps) {
   };
 
   app.get("/api/ai/status", { preHandler: requireUser }, status);
+
+  /** Stop using your own AI and go back to the shared one (if the owner shares it). */
+  app.delete("/api/ai/provider", { preHandler: requireUser }, async (req) => {
+    await db.delete(aiProviders).where(eq(aiProviders.userId, req.user!.id));
+    return status(req);
+  });
+
+  /** The owner lets everyone without their own AI use the owner's, or stops it. */
+  app.put<{ Body: { share: boolean } }>(
+    "/api/ai/sharing",
+    { preHandler: requireUser, schema: { body: { type: "object", required: ["share"], properties: { share: { type: "boolean" } }, additionalProperties: false } } },
+    async (req, reply) => {
+      if (req.user!.role !== "owner") return reply.code(403).send({ error: "owner_only" });
+      await setOwnerSharing(db, req.user!.id, req.body.share);
+      return status(req);
+    },
+  );
 
   /** Choices the setup screen can offer, e.g. Ollama running on this server. */
   app.get("/api/ai/options", { preHandler: requireUser }, async () => ({ ollama: localOllama() }));

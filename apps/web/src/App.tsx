@@ -245,11 +245,31 @@ function Home({ user, onSignOut }: { user: User; onSignOut: () => void }) {
       <MapPrivacy />
       <div className="card">
         <h2>AI</h2>
-        <p>
-          {p.label} · {p.model}
-          {p.keyHint && <> · key {p.keyHint}</>}
-        </p>
-        <button className="secondary" onClick={() => setChanging(true)}>Change</button>
+        {p.sharedBy ? (
+          <>
+            <p>Using {p.sharedBy}'s AI: {p.label} · {p.model}. {p.sharedBy} pays for it; nobody sees your messages but the AI.</p>
+            <button className="secondary" onClick={() => setChanging(true)}>Use my own AI instead</button>
+          </>
+        ) : (
+          <>
+            <p>
+              {p.label} · {p.model}
+              {p.keyHint && <> · key {p.keyHint}</>}
+            </p>
+            <div className="row">
+              <button className="secondary" onClick={() => setChanging(true)}>Change</button>
+              {ai.sharedAvailable && (
+                <button className="secondary" onClick={() => void api<AiStatus>("/api/ai/provider", undefined, "DELETE").then(setAi)}>Use the shared AI</button>
+              )}
+            </div>
+          </>
+        )}
+        {ai.sharing !== undefined && (
+          <label className="check">
+            <input type="checkbox" checked={ai.sharing} onChange={(e) => void api<AiStatus>("/api/ai/sharing", { share: e.target.checked }, "PUT").then(setAi)} />
+            Let people without their own AI use mine. You pay for their messages; your key is never shown to them.
+          </label>
+        )}
       </div>
       <div className="card">
         <h2>This phone</h2>
