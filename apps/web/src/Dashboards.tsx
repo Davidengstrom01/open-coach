@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { api, errorText } from "./api.ts";
 import { BarChart, LineChart, Progress, sportColor, StackedWeeks } from "./charts.tsx";
 import { Session } from "./Session.tsx";
+import { Rich } from "./format.tsx";
 import { ExerciseList, ExercisePage } from "./Exercises.tsx";
 
 export type Area = "goals" | "training" | "strength" | "diet" | "health";
@@ -414,7 +415,7 @@ function Review({ review }: { review: NonNullable<TrainingData["review"]> }) {
         <h2>Weekly review</h2>
         <span className="muted small">{new Date(review.at).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })}</span>
       </div>
-      <p className="review">{long && !all ? `${review.content.slice(0, 400).trimEnd()}…` : review.content}</p>
+      <p className="review"><Rich text={long && !all ? `${review.content.slice(0, 400).trimEnd()}…` : review.content} /></p>
       {long && <button className="link" onClick={() => setAll(!all)}>{all ? "Show less" : "Show all"}</button>}
     </section>
   );

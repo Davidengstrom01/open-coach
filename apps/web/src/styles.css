@@ -248,3 +248,10 @@ table.splits { width: 100%; border-collapse: collapse; font-size: 14px; }
 button.small-btn { height: 36px; padding: 0 12px; font-size: 14px; flex: none; }
 label.check { flex-direction: row; align-items: flex-start; gap: 10px; font-weight: 400; color: var(--muted); }
 label.check input { width: 20px; height: 20px; flex: none; margin-top: 1px; accent-color: var(--accent); }
+
+/* Formatted coach replies */
+.messages > .typing { flex-direction: row; align-items: center; }
+.rich-li { display: block; position: relative; }
+.rich-mark { position: absolute; left: 0.1em; font-variant-numeric: tabular-nums; }
+.rich-h { display: inline-block; margin-top: 2px; }
+.bubble code { font-size: 0.92em; padding: 0 4px; border-radius: 4px; background: var(--accent-soft); }

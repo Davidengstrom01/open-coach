@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { Rich } from "./format.tsx";
 import { api, ApiError, errorText } from "./api.ts";
 import type { Area } from "./Dashboards.tsx";
 import { shrinkPhoto } from "./photo.ts";
@@ -315,7 +316,7 @@ export function Chat({ onSettings, onOpen, draft }: { onSettings: () => void; on
               {m.kind && <span className="kind-label">{KIND_LABEL[m.kind]}</span>}
               <div className={`bubble ${m.role}${m.pending ? " pending" : ""}${m.imageId || m.localImage ? " has-photo" : ""}`}>
                 {(m.imageId || m.localImage) && <img className="photo" src={m.localImage ?? `/api/images/${m.imageId}`} alt="Photo you sent" loading="lazy" />}
-                {m.text}
+                {m.role === "assistant" ? <Rich text={m.text} /> : m.text}
                 <time>{time(m.at)}</time>
               </div>
             </div>
@@ -360,7 +361,7 @@ export function Chat({ onSettings, onOpen, draft }: { onSettings: () => void; on
           id="msg"
           rows={1}
           value={text}
-          placeholder={photo ? "What is it? (optional)" : "Log food, ask, or change settings"}
+          placeholder={photo ? "What is it? (optional)" : "Message your coach"}
           onChange={(e) => {
             setText(e.target.value);
             e.target.style.height = "auto";
