@@ -254,6 +254,9 @@ function Events({ events, past, onAsk }: { events: EventItem[]; past: EventItem[
 interface Target { source: string; name?: string; value?: number; unit: string; direction: "up" | "down"; baseline?: number }
 interface GoalItem {
   id: string;
+  parentId: string | null;
+  event: { name: string; date: string; priority: string; daysTo: number; result: string | null } | null;
+  subSummary: { total: number; measured: number; achieved: number; onTrack: number; behind: number; fraction: number | null } | null;
   title: string;
   sport: string | null;
   horizon: string;
@@ -268,7 +271,7 @@ interface GoalItem {
     latest: { date: string; value: number } | null;
     fraction: number | null;
     expectedFraction: number | null;
-    status: "achieved" | "ahead" | "on_track" | "behind" | "no_data" | "no_target";
+    status: "achieved" | "ahead" | "on_track" | "behind" | "measuring" | "no_data" | "no_target";
   } | null;
 }
 interface GoalsData { today: string; goals: GoalItem[]; season: SeasonData | null; events: EventItem[]; pastEvents: EventItem[] }
@@ -286,23 +289,57 @@ export function showValue(v: number, unit: string) {
 const STATUS: Record<string, string> = { achieved: "Achieved", ahead: "Ahead of pace", on_track: "On track", behind: "Behind pace" };
 const SOURCE_NAME: Record<string, string> = { test: "test", weight: "weight", e1rm: "estimated 1RM", weekly_km: "km per week", weekly_minutes: "minutes per week", weekly_sessions: "sessions per week" };
 
-function GoalCard({ g, today, onAsk }: { g: GoalItem; today: string; onAsk: (draft: string) => void }) {
+/** One sub-goal as a compact row; tap to see its full card. */
+function SubGoal({ g, today, onAsk }: { g: GoalItem; today: string; onAsk: (draft: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const p = g.progress;
+  const t = p?.target;
+  const fr = p?.fraction != null ? Math.min(1, Math.max(0, p.fraction)) : p?.status === "achieved" ? 1 : null;
+  return (
+    <li className="sub-goal">
+      <button className="sub-row" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <span className="sub-main">
+          <strong>{g.title}</strong>
+          <span className="muted small">
+            {t?.value != null ? `${p?.latest ? showValue(p.latest.value, t.unit) : "–"} → ${showValue(t.value, t.unit)}` : "Not measurable yet"}
+          </span>
+          {fr != null && (
+            <span className="sub-track" aria-hidden="true"><span style={{ width: `${fr * 100}%` }} /></span>
+          )}
+        </span>
+        {p && STATUS[p.status] ? <span className={`status ${p.status}`}>{STATUS[p.status]}</span> : <span className="chev" aria-hidden="true">{open ? "⌃" : "›"}</span>}
+      </button>
+      {open && <GoalCard g={g} subs={[]} today={today} onAsk={onAsk} nested />}
+    </li>
+  );
+}
+
+function GoalCard({ g, subs, today, onAsk, nested = false }: { g: GoalItem; subs: GoalItem[]; today: string; onAsk: (draft: string) => void; nested?: boolean }) {
   const p = g.progress;
   const t = p?.target;
   const left = g.deadline ? Math.round((dayNum(g.deadline) - dayNum(today)) / 7) : null;
   const what = t ? `${t.name ? `${cap(t.name)}` : cap(SOURCE_NAME[t.source] ?? t.source)}${t.name && t.source !== "test" ? ` · ${SOURCE_NAME[t.source]}` : ""}` : "";
   const fr = p?.fraction != null ? Math.min(1, Math.max(0, p.fraction)) : null;
   return (
-    <section className="card goal-card">
-      <div className="goal-head">
-        <h2>{g.title}</h2>
-        <span className="goal-meta">
-          {g.horizon === "long_term" && <span className="tag">Long-term</span>}
-          {g.deadline && <span className="muted small">by {dayMonth(g.deadline, true)}{left != null && left >= 0 ? ` · ${left} weeks left` : ""}</span>}
-        </span>
-      </div>
+    <section className={nested ? "goal-card nested" : "card goal-card"}>
+      {!nested && (
+        <div className="goal-head">
+          <h2>{g.title}</h2>
+          <span className="goal-meta">
+            {g.horizon === "long_term" && <span className="tag">Long-term</span>}
+            {g.event ? (
+              <span className="small">
+                For <strong>{g.event.name}</strong> ({g.event.priority}) · {dayMonth(g.event.date, true)}
+                {g.event.daysTo >= 0 ? ` · ${countdown(g.event.daysTo)}` : g.event.result ? ` · result ${g.event.result}` : ""}
+              </span>
+            ) : (
+              g.deadline && <span className="muted small">by {dayMonth(g.deadline, true)}{left != null && left >= 0 ? ` · ${left} weeks left` : ""}</span>
+            )}
+          </span>
+        </div>
+      )}
 
-      {!p || t?.value == null ? (
+      {(!p || t?.value == null) && subs.length > 0 ? null : !p || t?.value == null ? (
         <>
           <p>{p ? `Tracking ${what}, but there's no target number yet.` : "Not measurable yet: there's no number to track."}</p>
           <button className="secondary" onClick={() => onAsk(`Let's make my goal "${g.title}" measurable: what number should we track, and what's my target by when?`)}>
@@ -320,7 +357,7 @@ function GoalCard({ g, today, onAsk }: { g: GoalItem; today: string; onAsk: (dra
           {p.status === "no_data" ? (
             <p>
               No result yet.{" "}
-              {t!.source === "test" ? `Log a ${t!.name} to see progress.` : t!.source === "weight" ? "Weigh in on the Health dashboard." : "It fills in as you train."}
+              {t!.source === "test" ? `Tell the coach your ${t!.name} result to see progress.` : t!.source === "weight" ? "Tell the coach your weight." : "It fills in as you train."}
             </p>
           ) : (
             <>
@@ -347,6 +384,28 @@ function GoalCard({ g, today, onAsk }: { g: GoalItem; today: string; onAsk: (dra
             ))}
         </>
       )}
+
+      {subs.length > 0 && g.subSummary && (
+        <div className="subs">
+          <div className="row">
+            <h3 className="small-head">What it takes</h3>
+            <span className="muted small">
+              {g.subSummary.onTrack} of {g.subSummary.total} on track{g.subSummary.achieved ? ` · ${g.subSummary.achieved} achieved` : ""}
+            </span>
+          </div>
+          {g.subSummary.fraction != null && (
+            <div className="goal-track" role="img" aria-label={`${Math.round(g.subSummary.fraction * 100)}% of the way across its sub-goals`}>
+              <div className="goal-fill" style={{ width: `${g.subSummary.fraction * 100}%` }} />
+            </div>
+          )}
+          <ul className="sub-list">
+            {subs.map((x) => <SubGoal key={x.id} g={x} today={today} onAsk={onAsk} />)}
+          </ul>
+        </div>
+      )}
+      {!nested && subs.length === 0 && g.event && (
+        <button className="link" onClick={() => onAsk(`What has to be true for me to reach "${g.title}"? Let's set sub-goals.`)}>Break it into sub-goals with the coach</button>
+      )}
     </section>
   );
 }
@@ -357,9 +416,12 @@ function Goals({ onAsk }: { onAsk: (draft: string) => void }) {
     <Loading error={error} ready={!!d}>
       {() => {
         const active = d!.goals.filter((g) => g.status === "active");
-        const longTerm = active.filter((g) => g.horizon === "long_term");
-        const rest = active.filter((g) => g.horizon !== "long_term");
-        const achieved = d!.goals.filter((g) => g.status === "achieved");
+        const ids = new Set(d!.goals.map((g) => g.id));
+        const main = active.filter((g) => !g.parentId || !ids.has(g.parentId));
+        const subsOf = (g: GoalItem) => d!.goals.filter((x) => x.parentId === g.id && x.status !== "dropped");
+        const longTerm = main.filter((g) => g.horizon === "long_term");
+        const rest = main.filter((g) => g.horizon !== "long_term");
+        const achieved = d!.goals.filter((g) => g.status === "achieved" && !g.parentId);
         return (
           <>
             {!active.length && (
@@ -369,7 +431,7 @@ function Goals({ onAsk }: { onAsk: (draft: string) => void }) {
                 <button onClick={() => onAsk("I'd like to set a goal: ")}>Set a goal with the coach</button>
               </section>
             )}
-            {rest.map((g) => <GoalCard key={g.id} g={g} today={d!.today} onAsk={onAsk} />)}
+            {rest.map((g) => <GoalCard key={g.id} g={g} subs={subsOf(g)} today={d!.today} onAsk={onAsk} />)}
             <Events events={d!.events} past={d!.pastEvents} onAsk={onAsk} />
             {d!.season ? (
               <Season s={d!.season} events={d!.events} today={d!.today} />
@@ -383,7 +445,7 @@ function Goals({ onAsk }: { onAsk: (draft: string) => void }) {
             {longTerm.length > 0 && (
               <>
                 <h3 className="section-title">Long-term</h3>
-                {longTerm.map((g) => <GoalCard key={g.id} g={g} today={d!.today} onAsk={onAsk} />)}
+                {longTerm.map((g) => <GoalCard key={g.id} g={g} subs={subsOf(g)} today={d!.today} onAsk={onAsk} />)}
               </>
             )}
             {achieved.length > 0 && (

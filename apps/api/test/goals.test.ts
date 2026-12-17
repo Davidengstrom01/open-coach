@@ -98,7 +98,7 @@ describe.skipIf(!url)("goals dashboard (needs TEST_DATABASE_URL)", () => {
     const body = (await app.inject({ url: "/api/dashboard/goals", headers: { cookie } })).json();
     const by = (t: string) => body.goals.find((g: { title: string }) => g.title === t);
     expect(by("Lean out").progress).toMatchObject({ latest: { value: 81.2 }, baseline: { value: 83 }, fraction: 0.36, status: "on_track" });
-    expect(by("Squat 140").progress).toMatchObject({ latest: { value: 116.7 }, status: "on_track" });
+    expect(by("Squat 140").progress).toMatchObject({ latest: { value: 116.7 }, status: "measuring" }); // one session: no trend yet
     const run = by("Run 30 km a week").progress;
     expect(run.weekly).toBe(true);
     expect(run.points.reduce((a: number, p: { value: number }) => a + p.value, 0)).toBe(18);
@@ -119,5 +119,52 @@ describe.skipIf(!url)("goals dashboard (needs TEST_DATABASE_URL)", () => {
     expect(dash.events[0]).toMatchObject({ name: "Stockholm Marathon", daysTo: 100, target: "under 3:30" });
     const tiles = (await app.inject({ url: "/api/today", headers: { cookie } })).json();
     expect(tiles.goals).toMatchObject({ nextEvent: { name: "Stockholm Marathon", daysTo: 100 }, measured: 4 });
+  });
+
+  it("ties a goal to its race and breaks it into sub-goals", async () => {
+    const ctx = { db, userId, tz: "Europe/Stockholm", today };
+    const ev = await runTool(ctx, "set_event", { name: "Ötillö Utö", date: addDays(today, 150), priority: "A", sport: "swimrun", format: "38 km" });
+    const eventId = (ev.result as { id: string }).id;
+    const main = await runTool(ctx, "set_goal", { title: "Ötillö Utö under 2 h", sport: "swimrun", event_id: eventId });
+    expect(main.receipt).toBe(`Goal saved · Ötillö Utö under 2 h · for Ötillö Utö · by ${addDays(today, 150)}`); // the race date is the deadline
+    const mainId = (main.result as { id: string }).id;
+    expect((await db.select().from(events).where(eq(events.id, eventId)))[0]!.goalId).toBe(mainId);
+
+    const swim = await runTool(ctx, "set_goal", { title: "400 m swim under 6:00", parent_goal_id: mainId, deadline: addDays(today, 120), target: { source: "test", name: "400 m swim", value: 360, unit: "s", direction: "down" } });
+    expect(swim.receipt).toMatch(/^Sub-goal saved · 400 m swim under 6:00/);
+    await runTool(ctx, "set_goal", { title: "Open-water practice", parent_goal_id: mainId });
+    await db.insert(tests).values([
+      { userId, date: addDays(today, -10), name: "400 m swim", value: 400, unit: "s" },
+      { userId, date: addDays(today, -1), name: "400 m swim", value: 380, unit: "s" },
+    ]);
+
+    // One level deep, both ways.
+    const swimId = (swim.result as { id: string }).id;
+    expect((await runTool(ctx, "set_goal", { title: "Kick sets", parent_goal_id: swimId })).result).toMatchObject({ error: expect.stringMatching(/one level/) });
+    const other = await runTool(ctx, "set_goal", { title: "Some other goal" });
+    expect((await runTool(ctx, "set_goal", { goal_id: mainId, parent_goal_id: (other.result as { id: string }).id })).result).toMatchObject({ error: expect.stringMatching(/sub-goals of its own/) });
+
+    const dash = (await app.inject({ url: "/api/dashboard/goals", headers: { cookie } })).json();
+    const m = dash.goals.find((g: { id: string }) => g.id === mainId);
+    expect(m).toMatchObject({ parentId: null, event: { name: "Ötillö Utö", daysTo: 150, priority: "A" }, subSummary: { total: 2, measured: 1, achieved: 0, onTrack: 1 } });
+    expect(m.subSummary.fraction).toBe(0.5); // 400 → 380 of the way to 360
+    expect(dash.goals.find((g: { id: string }) => g.id === swimId).parentId).toBe(mainId);
+
+    const c = await buildContext(db, userId);
+    expect(c.system.facts).toMatch(/- \[[0-9a-f-]+\] Ötillö Utö under 2 h \(for Ötillö Utö on [0-9-]+\)/);
+    expect(c.system.facts).toContain("      sub-goals: 0 of 2 achieved, 1 achieved or on track, 0 behind, 50% of the way overall");
+    expect(c.system.facts).toMatch(/\n {6}- \[[0-9a-f-]+\] 400 m swim under 6:00/);
+  });
+});
+
+describe("goal status needs enough data", () => {
+  it("judges weekly amounts week by week and waits for a trend otherwise", async () => {
+    const { goalProgress } = await import("../src/goals/progress.js");
+    const fake = (rows: unknown[]) => ({ select: () => ({ from: () => ({ where: () => ({ orderBy: async () => rows }) }) }) }) as never;
+    const base = { id: "g", userId: "u", sport: null, metrics: [], tests: [], status: "active" as const, horizon: "season", seasonId: null, parentId: null, createdAt: new Date("2026-12-01"), updatedAt: new Date() };
+    const one = await goalProgress(fake([{ goalId: null, name: "400 m swim", date: "2026-12-10", value: 380 }]), "u", { ...base, title: "x", deadline: null, target: { source: "test", name: "400 m swim", value: 360, unit: "s", direction: "down" } }, "2026-12-17");
+    expect(one!.status).toBe("measuring");
+    const weekly = await goalProgress(fake([]), "u", { ...base, title: "y", deadline: "2027-04-01", target: { source: "weekly_minutes", value: 360, unit: "min", direction: "up" } }, "2026-12-17");
+    expect(weekly!.status).toBe("behind");
   });
 });

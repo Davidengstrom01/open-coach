@@ -99,6 +99,8 @@ export const goals = pgTable(
     /** long_term: a multi-season ambition; season: this season; short_term: weeks. */
     horizon: text("horizon").notNull().default("season"),
     seasonId: uuid("season_id"),
+    /** A sub-goal points to the goal it serves ("400 m under 6:00" for "Ötillö Utö under 2 h"). One level deep. */
+    parentId: uuid("parent_id"),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },

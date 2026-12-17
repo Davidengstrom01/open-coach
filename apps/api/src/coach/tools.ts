@@ -614,7 +614,8 @@ export const TOOLS: ToolDef[] = [
     description:
       "Save a goal after agreeing it with the user, or change one (give goal_id; only given fields change). Any sport. " +
       "horizon: long_term for multi-season ambitions (e.g. 'Finish a full-distance triathlon by 2028'), season for this season's goals, short_term for the next weeks. " +
-      "Make it measurable with target whenever there is a number to aim for, and include the benchmark tests that show progress.",
+      "Make it measurable with target whenever there is a number to aim for, and include the benchmark tests that show progress. " +
+      "Big goals get sub-goals (parent_goal_id): the measurable things that have to be true to reach them, e.g. for 'Ötillö Utö under 2 h': swim and run benchmarks, open-water practice. Link a goal to its race with event_id.",
     input_schema: {
       type: "object",
       properties: {
@@ -624,6 +625,8 @@ export const TOOLS: ToolDef[] = [
         deadline: { ...DATE, description: "Target date, YYYY-MM-DD" },
         horizon: { type: "string", enum: ["long_term", "season", "short_term"] },
         season_id: str("The season this goal belongs to"),
+        parent_goal_id: str("Makes this a sub-goal of that goal: one thing that has to be true to reach it (one level deep)"),
+        event_id: str("The race or event this goal is for; its date becomes the deadline unless you give one"),
         target: {
           type: "object",
           description:
@@ -650,6 +653,19 @@ export const TOOLS: ToolDef[] = [
     },
     run: async (ctx, i) => {
       if (i.target?.source === "test" && !i.target.name) return { result: { error: "A test target needs the test's name." } };
+      let ev: typeof events.$inferSelect | undefined;
+      if (i.parent_goal_id) {
+        const [parent] = await ctx.db.select().from(goals).where(and(eq(goals.id, i.parent_goal_id), eq(goals.userId, ctx.userId)));
+        if (!parent) return { result: { error: "No such parent goal." } };
+        if (parent.parentId) return { result: { error: "Sub-goals go one level deep: pick the main goal as parent." } };
+        if (parent.id === i.goal_id) return { result: { error: "A goal can't be its own sub-goal." } };
+        if (i.goal_id && (await ctx.db.select({ id: goals.id }).from(goals).where(eq(goals.parentId, i.goal_id)).limit(1)).length)
+          return { result: { error: "That goal has sub-goals of its own, so it can't become a sub-goal." } };
+      }
+      if (i.event_id) {
+        [ev] = await ctx.db.select().from(events).where(and(eq(events.id, i.event_id), eq(events.userId, ctx.userId)));
+        if (!ev) return { result: { error: "No such event." } };
+      }
       if (i.target?.source === "e1rm" && !i.target.name) return { result: { error: "An e1rm target needs the exercise name." } };
       const values = {
         ...(i.title !== undefined && { title: i.title }),
@@ -657,6 +673,8 @@ export const TOOLS: ToolDef[] = [
         ...(i.deadline !== undefined && { deadline: i.deadline }),
         ...(i.horizon !== undefined && { horizon: i.horizon }),
         ...(i.season_id !== undefined && { seasonId: i.season_id }),
+        ...(i.parent_goal_id !== undefined && { parentId: i.parent_goal_id || null }),
+        ...(i.deadline === undefined && ev && { deadline: ev.date }),
         ...(i.target !== undefined && { target: i.target }),
         ...(i.metrics !== undefined && { metrics: i.metrics }),
         ...(i.tests !== undefined && { tests: i.tests }),
@@ -664,9 +682,11 @@ export const TOOLS: ToolDef[] = [
       if (i.goal_id) {
         const [before] = await ctx.db.select().from(goals).where(and(eq(goals.id, i.goal_id), eq(goals.userId, ctx.userId)));
         if (!before) return { result: { error: "No such goal." } };
+        if (values.deadline && !i.deadline && before.deadline) delete (values as { deadline?: string }).deadline; // keep a deadline already agreed
         const [after] = await ctx.db.update(goals).set(values).where(eq(goals.id, before.id)).returning();
         const auditId = await recordWrite(ctx.db, { userId: ctx.userId, tool: "set_goal", table: "goals", action: "update", before, after: after! });
-        return { result: { saved: true, id: before.id }, receipt: parts(`Goal updated · ${after!.title}`, after!.deadline && `by ${after!.deadline}`), auditId };
+        if (ev) await ctx.db.update(events).set({ goalId: before.id }).where(eq(events.id, ev.id));
+        return { result: { saved: true, id: before.id }, receipt: parts(`Goal updated · ${after!.title}`, ev && `for ${ev.name}`, after!.deadline && `by ${after!.deadline}`), auditId };
       }
       if (!i.title) return { result: { error: "A new goal needs a title." } };
       const [row] = await ctx.db
@@ -674,8 +694,9 @@ export const TOOLS: ToolDef[] = [
         .values({ userId: ctx.userId, title: i.title, metrics: [], tests: [], ...values })
         .returning();
       const auditId = await recordWrite(ctx.db, { userId: ctx.userId, tool: "set_goal", table: "goals", action: "create", before: null, after: row! });
-      const label = i.horizon === "long_term" ? "Long-term goal saved" : "Goal saved";
-      return { result: { saved: true, id: row!.id }, receipt: parts(`${label} · ${i.title}`, i.deadline && `by ${i.deadline}`), auditId };
+      if (ev) await ctx.db.update(events).set({ goalId: row!.id }).where(eq(events.id, ev.id));
+      const label = i.parent_goal_id ? "Sub-goal saved" : i.horizon === "long_term" ? "Long-term goal saved" : "Goal saved";
+      return { result: { saved: true, id: row!.id }, receipt: parts(`${label} · ${i.title}`, ev && `for ${ev.name}`, row!.deadline && `by ${row!.deadline}`), auditId };
     },
   },
   {

@@ -1,8 +1,9 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import type { Db } from "@open-coach/db";
-import { seasonOverview } from "../coach/season.js";
+import { and, asc, eq, isNotNull } from "drizzle-orm";
+import { events, type Db } from "@open-coach/db";
+import { daysBetween, seasonOverview } from "../coach/season.js";
 import { localDate } from "../coach/time.js";
-import { activeGoalsWithProgress } from "./progress.js";
+import { activeGoalsWithProgress, rollUp } from "./progress.js";
 
 export async function goalRoutes(app: FastifyInstance, deps: { db: Db }) {
   const { db } = deps;
@@ -14,6 +15,9 @@ export async function goalRoutes(app: FastifyInstance, deps: { db: Db }) {
     const u = req.user!.id;
     const t = localDate(req.user!.timezone);
     const [o, goalRows] = await Promise.all([seasonOverview(db, u, t), activeGoalsWithProgress(db, u, t)]);
+    // The event each goal is for: the next one, or the latest past one.
+    const linked = (await db.select().from(events).where(and(eq(events.userId, u), isNotNull(events.goalId))).orderBy(asc(events.date)))
+      .sort((a, b) => Number(a.date < t) - Number(b.date < t));
     const ev = (e: (typeof o.upcoming)[number] | (typeof o.recent)[number]) => ({
       id: e.id, name: e.name, date: e.date, sport: e.sport, priority: e.priority, format: e.format, location: e.location, target: e.target, result: e.result, status: e.status, notes: e.notes,
     });
@@ -21,6 +25,12 @@ export async function goalRoutes(app: FastifyInstance, deps: { db: Db }) {
       today: t,
       goals: goalRows.map(({ goal: g, progress: p }) => ({
         id: g.id,
+        parentId: g.parentId,
+        event: (() => {
+          const e = linked.find((x) => x.goalId === g.id);
+          return e ? { name: e.name, date: e.date, priority: e.priority, daysTo: daysBetween(t, e.date), result: e.result } : null;
+        })(),
+        subSummary: goalRows.some((x) => x.goal.parentId === g.id) ? rollUp(goalRows.filter((x) => x.goal.parentId === g.id).map((x) => x.progress)) : null,
         title: g.title,
         sport: g.sport,
         horizon: g.horizon,

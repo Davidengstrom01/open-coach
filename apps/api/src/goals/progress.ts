@@ -103,7 +103,8 @@ export interface Progress {
   fraction: number | null;
   /** Where the user would be today on a straight line from baseline to target by the deadline. */
   expectedFraction: number | null;
-  status: "achieved" | "ahead" | "on_track" | "behind" | "no_data" | "no_target";
+  /** measuring: a result exists but there's no trend or pace to judge yet. */
+  status: "achieved" | "ahead" | "on_track" | "behind" | "measuring" | "no_data" | "no_target";
 }
 
 export async function goalProgress(db: Db, userId: string, goal: Goal, today: string): Promise<Progress | null> {
@@ -126,9 +127,11 @@ export async function goalProgress(db: Db, userId: string, goal: Goal, today: st
       const span = Date.parse(goal.deadline) - Date.parse(baseline.date);
       expectedFraction = Math.min(1, Math.max(0, (Date.parse(today) - Date.parse(baseline.date)) / span));
     }
-    if (reached) status = "achieved";
+    if (weekly) status = reached ? "on_track" : "behind"; // a weekly amount is met week by week, never done for good
+    else if (reached) status = "achieved";
     else if (fraction != null && expectedFraction != null) status = fraction >= expectedFraction + 0.1 ? "ahead" : fraction >= expectedFraction - 0.1 ? "on_track" : "behind";
-    else status = "on_track";
+    else if (fraction != null && fraction !== 0) status = fraction > 0 ? "on_track" : "behind"; // no deadline: moving the right way counts
+    else status = "measuring";
   }
   const r3 = (v: number | null) => (v == null ? null : Math.round(v * 1000) / 1000);
   return { target: t, points, weekly, baseline, latest, fraction: r3(fraction), expectedFraction: r3(expectedFraction), status };
@@ -137,4 +140,18 @@ export async function goalProgress(db: Db, userId: string, goal: Goal, today: st
 export async function activeGoalsWithProgress(db: Db, userId: string, today: string) {
   const rows = await db.select().from(goals).where(and(eq(goals.userId, userId), inArray(goals.status, ["active", "achieved"]))).orderBy(asc(goals.createdAt));
   return Promise.all(rows.map(async (g) => ({ goal: g, progress: await goalProgress(db, userId, g, today) })));
+}
+
+/** How a main goal stands, from its sub-goals. */
+export function rollUp(subs: (Progress | null)[]) {
+  const measured = subs.filter((p): p is Progress => !!p && p.target.value != null && p.status !== "no_data");
+  const fractions = measured.map((p) => (p.status === "achieved" ? 1 : Math.min(1, Math.max(0, p.fraction ?? 0))));
+  return {
+    total: subs.length,
+    measured: measured.length,
+    achieved: measured.filter((p) => p.status === "achieved").length,
+    onTrack: measured.filter((p) => ["achieved", "ahead", "on_track"].includes(p.status)).length,
+    behind: measured.filter((p) => p.status === "behind").length,
+    fraction: fractions.length ? Math.round((fractions.reduce((a, b) => a + b, 0) / fractions.length) * 1000) / 1000 : null,
+  };
 }

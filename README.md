@@ -39,7 +39,9 @@ Dashboards above the chat show your progress.
   end of every route are hidden (200 m by default), so a screenshot never shows where you live.
 - **Calendar sync.** Planned sessions, events and season phases in your phone's calendar through a
   private subscription link, updated as the plan changes.
-- **Goals dashboard.** Every measurable goal (a test time, body weight, an estimated 1RM or weekly
+- **Goals dashboard.** Goals can be tied to a race and broken into sub-goals ("Ötillö Utö under 2 h"
+  needs a 400 m swim under 6:00, a 10 km run under 45:00, 6 h a week), with "what it takes" at a
+  glance. Every measurable goal (a test time, body weight, an estimated 1RM or weekly
   volume) gets a progress card: start, now, target, how far along you are against the pace needed
   to reach it by the deadline, and a chart with the target line. Races, competitions and other
   events you tell the coach about show with their countdowns; the season plan sits alongside.

@@ -71,6 +71,13 @@
       "when": 1797496952737,
       "tag": "0009_multi_user",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797501451528,
+      "tag": "0010_sub_goals",
+      "breakpoints": true
     }
   ]
 }

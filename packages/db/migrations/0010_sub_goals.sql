@@ -1,0 +1,1 @@
+ALTER TABLE "goals" ADD COLUMN "parent_id" uuid;
