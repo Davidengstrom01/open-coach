@@ -166,6 +166,39 @@ describe.skipIf(!url)("goals dashboard (needs TEST_DATABASE_URL)", () => {
     expect(e!.goalId).toBe((g.result as { id: string }).id);
     expect(g.receipt).toContain("for Vansbrosimningen");
   });
+
+  it("plans training from the goals: priorities, a goal per session, and what a week leaves out", async () => {
+    const { trainingPriorities } = await import("../src/goals/priorities.js");
+    const ctx = { db, userId, tz: "Europe/Stockholm", today };
+    const p = await trainingPriorities(db, userId, today);
+    const titles = p.goals.map((g) => g.title);
+    // Goals with sub-goals train through them; behind first, untrained ones are flagged.
+    expect(titles).not.toContain("Ötillö Utö under 2 h");
+    expect(titles).toContain("400 m swim under 6:00");
+    expect(p.goals.findIndex((g) => g.status === "behind")).toBeLessThanOrEqual(0);
+    const swim = p.goals.find((g) => g.title === "400 m swim under 6:00")!;
+    expect(swim).toMatchObject({ partOf: "Ötillö Utö under 2 h", lastTrained: null });
+
+    const monday = (() => { const d = new Date(`${today}T12:00:00Z`); return addDays(today, 7 - ((d.getUTCDay() + 6) % 7)); })();
+    const week = await runTool(ctx, "plan_week", { week_start: monday, sessions: [
+      { date: monday, sport: "swimming", title: "Threshold swim 8×100", description: "8×100 at 400 m pace", goal_id: swim.id },
+      { date: addDays(monday, 2), sport: "running", title: "Easy run", description: "40 min easy" },
+    ] });
+    const r = week.result as { goals_without_a_session: string[]; sessions_without_a_goal: string[] };
+    expect(r.goals_without_a_session).not.toContain("400 m swim under 6:00 (measuring)");
+    expect(r.goals_without_a_session.some((x) => x.startsWith("Open-water practice"))).toBe(true);
+    expect(r.sessions_without_a_goal).toEqual([`${addDays(monday, 2)} Easy run`]);
+
+    expect((await runTool(ctx, "add_planned_session", { date: monday, sport: "running", title: "x", description: "y", goal_id: "00000000-0000-0000-0000-000000000000" })).result).toMatchObject({ error: "No such goal." });
+
+    const c = await buildContext(db, userId);
+    expect(c.system.facts).toContain("Training priorities (worked out by the app");
+    expect(c.system.facts).toMatch(/\d+\. \[[0-9a-f-]+\] 400 m swim under 6:00 \(for: Ötillö Utö under 2 h\)/);
+    expect(c.system.rules).toContain("Training serves the goals");
+
+    const training = (await app.inject({ url: "/api/dashboard/training", headers: { cookie } })).json();
+    expect(training.upcoming.find((u: { title: string }) => u.title === "Threshold swim 8×100").goal).toBe("400 m swim under 6:00");
+  });
 });
 
 describe("goal status needs enough data", () => {

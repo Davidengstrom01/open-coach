@@ -24,7 +24,7 @@ const INSTRUCTIONS: Record<"followup_am" | "followup_pm" | "weekly_review" | "cu
   followup_am: (label) =>
     `[Scheduled morning check-in: "${label}". The user didn't write this; you are starting the conversation.] ` +
     "Send today's plan in one message: the session from the plan (or rest), adjusted to last night's recovery data if it was poor, " +
-    "with sets/reps/paces, and a short nutrition focus. Offer an option A/B when the plan has swap options. Keep it short and specific. Don't log anything.",
+    "with sets/reps/paces, which goal it moves forward (from the Training priorities), and a short nutrition focus. Offer an option A/B when the plan has swap options. Keep it short and specific. Don't log anything.",
   followup_pm: (label) =>
     `[Scheduled evening follow-up: "${label}". The user didn't write this; you are starting the conversation.] ` +
     "Ask how today went in one short, friendly message: what they did (minutes, distance, RPE, how it felt), food, water and weight if measured. " +
@@ -32,7 +32,8 @@ const INSTRUCTIONS: Record<"followup_am" | "followup_pm" | "weekly_review" | "cu
   weekly_review: (label) =>
     `[Scheduled weekly review: "${label}". The user didn't write this; you are starting the conversation.] ` +
     "First call get_week_summary for this week. Then write the review in one message: what got done against the plan and last week (with the numbers), " +
-    "one or two wins, what to adjust (recovery, food, missed sessions), and progress towards the goals, the current season phase and the next event. " +
+    "one or two wins, what to adjust (recovery, food, missed sessions), and progress towards the goals and sub-goals, the current season phase and the next event. " +
+    "Next week trains the goals in the Training priorities, most urgent first; check plan_week's report for goals left without a session. " +
     "Then make sure next week fits the phase: if next week has no planned sessions, write it with plan_week; if it does, adjust it only when this week calls for it, and say what changed. " +
     "End with one question about next week (availability, how the body feels). Keep it short and specific, with headings only if it gets long.",
   custom: (label) => `[Reminder the user asked for: "${label}". The user didn't write this.] Send it as one short, friendly message.`,

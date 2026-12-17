@@ -29,6 +29,7 @@ import { garminAccounts } from "@open-coach/db";
 import { addDays } from "./time.js";
 import { forPortion, hasFoods, searchFoods } from "../food/search.js";
 import { PHASE_KINDS, seasonOverview } from "./season.js";
+import { ownGoal, uncovered } from "../goals/priorities.js";
 import { weekSummary } from "./week.js";
 import { applyProgression, currentTargets, exerciseHistory, exKey, findExercise, findOrCreate, nextStepText, targetText } from "../exercises/library.js";
 
@@ -208,6 +209,7 @@ export const TOOLS: ToolDef[] = [
         purpose: str("What the session is for, e.g. 'threshold swim' or 'test: 400 m TT'"),
         description: str("The full session: sets, reps, distances, paces, rest"),
         status: { type: "string", enum: ["planned", "done", "skipped"] },
+        goal_id: str("The goal or sub-goal this session trains for (from Training priorities); every training session should have one"),
         reason: str("Why, in a few words (shown to the user), e.g. 'poor recovery'"),
       },
       additionalProperties: false,
@@ -215,7 +217,10 @@ export const TOOLS: ToolDef[] = [
     run: async (ctx, i) => {
       const [before] = await ctx.db.select().from(plannedSessions).where(and(eq(plannedSessions.id, i.session_id), eq(plannedSessions.userId, ctx.userId)));
       if (!before) return { result: { error: "No such planned session." } };
+      const goalId = await ownGoal(ctx.db, ctx.userId, i.goal_id);
+      if (goalId === undefined) return { result: { error: "No such goal." } };
       const values = {
+        ...(goalId && { goalId }),
         ...(i.date && { date: i.date }),
         ...(i.sport && { sport: i.sport }),
         ...(i.title && { title: i.title }),
@@ -247,14 +252,17 @@ export const TOOLS: ToolDef[] = [
         purpose: str("What it is for"),
         description: str("The full session"),
         options: { type: "array", items: { type: "string" }, maxItems: 4, description: "Alternative versions with the same purpose (option B, C...)" },
+        goal_id: str("The goal or sub-goal this session trains for (from Training priorities); every training session should have one"),
       },
       additionalProperties: false,
     },
     run: async (ctx, i) => {
+      const goalId = await ownGoal(ctx.db, ctx.userId, i.goal_id);
+      if (goalId === undefined) return { result: { error: "No such goal." } };
       const planId = await activePlanId(ctx);
       const [row] = await ctx.db
         .insert(plannedSessions)
-        .values({ userId: ctx.userId, planId, date: i.date, sport: i.sport, title: i.title, purpose: i.purpose, details: { description: i.description }, options: i.options ?? [] })
+        .values({ userId: ctx.userId, planId, goalId, date: i.date, sport: i.sport, title: i.title, purpose: i.purpose, details: { description: i.description }, options: i.options ?? [] })
         .returning();
       const auditId = await recordWrite(ctx.db, { userId: ctx.userId, tool: "add_planned_session", table: "planned_sessions", action: "create", before: null, after: row! });
       return { result: { saved: true, id: row!.id }, receipt: `Added to plan · ${i.title} · ${i.date}`, auditId };
@@ -264,7 +272,8 @@ export const TOOLS: ToolDef[] = [
     name: "plan_week",
     description:
       "Write the planned sessions for one week (Monday to Sunday) in one go, e.g. next week's plan. With replace, sessions still marked planned that week are removed first; done or skipped ones stay. " +
-      "Follow the weekly template and the user's rules (variety, progression, deload, retests).",
+      "Build it from the Training priorities: most urgent goals first, inside the current phase's focus and rough weekly hours, and from the weekly template and the user's rules (variety, progression, deload, retests). " +
+      "Give every training session the goal_id it trains for. The result lists goals left without a session; fix the week if one of them matters this week.",
     input_schema: {
       type: "object",
       required: ["week_start", "sessions"],
@@ -285,6 +294,7 @@ export const TOOLS: ToolDef[] = [
               purpose: str("What it is for"),
               description: str("The full session"),
               options: { type: "array", items: { type: "string" }, maxItems: 4 },
+              goal_id: str("The goal or sub-goal this session trains for (from Training priorities); every training session should have one"),
             },
             additionalProperties: false,
           },
@@ -298,6 +308,9 @@ export const TOOLS: ToolDef[] = [
       const end = addDays(i.week_start, 6);
       const outside = i.sessions.filter((x: { date: string }) => x.date < i.week_start || x.date > end);
       if (outside.length) return { result: { error: `Sessions must fall between ${i.week_start} and ${end}.` } };
+      for (const x of i.sessions as { goal_id?: string }[]) {
+        if ((await ownGoal(ctx.db, ctx.userId, x.goal_id)) === undefined) return { result: { error: `No such goal: ${x.goal_id}` } };
+      }
       const planId = await activePlanId(ctx);
       const { created, deleted } = await ctx.db.transaction(async (tx) => {
         const deleted =
@@ -310,9 +323,10 @@ export const TOOLS: ToolDef[] = [
         const created = await tx
           .insert(plannedSessions)
           .values(
-            i.sessions.map((x: { date: string; sport: string; title: string; purpose?: string; description: string; options?: string[] }) => ({
+            i.sessions.map((x: { date: string; sport: string; title: string; purpose?: string; description: string; options?: string[]; goal_id?: string }) => ({
               userId: ctx.userId,
               planId,
+              goalId: x.goal_id ?? null,
               date: x.date,
               sport: x.sport,
               title: x.title,
@@ -326,8 +340,16 @@ export const TOOLS: ToolDef[] = [
       });
       const auditId = await recordBatch(ctx.db, { userId: ctx.userId, tool: "plan_week", table: "planned_sessions", created, deleted });
       const training = created.filter((x) => x.sport !== "rest").length;
+      const missing = await uncovered(ctx.db, ctx.userId, i.week_start, end, ctx.today);
+      const noGoal = created.filter((x) => x.sport !== "rest" && !x.goalId).map((x) => `${x.date} ${x.title}`);
       return {
-        result: { saved: true, created: created.map((x) => ({ id: x.id, date: x.date, title: x.title })), replaced: deleted.length },
+        result: {
+          saved: true,
+          created: created.map((x) => ({ id: x.id, date: x.date, title: x.title })),
+          replaced: deleted.length,
+          ...(missing.length && { goals_without_a_session: missing }),
+          ...(noGoal.length && { sessions_without_a_goal: noGoal }),
+        },
         receipt: `Planned week of ${i.week_start} · ${training} ${training === 1 ? "session" : "sessions"}${deleted.length ? ` (replaced ${deleted.length})` : ""}`,
         auditId,
       };

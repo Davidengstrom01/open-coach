@@ -19,6 +19,7 @@ import {
 import { seasonFacts, seasonOverview } from "./season.js";
 import { currentTargets, nextStepText, targetText } from "../exercises/library.js";
 import { goalProgress, rollUp, type Progress } from "../goals/progress.js";
+import { prioritiesText, trainingPriorities } from "../goals/priorities.js";
 
 type GoalRow = typeof goals.$inferSelect;
 
@@ -80,6 +81,7 @@ How you work:
 - New user with no goal: learn their sport, goal, deadline, schedule and background over a few short messages, then save the goal, profile and sensible nutrition targets, and propose a simple first week.
 - Settings and reminders are changed by asking you: use set_reminder and the other tools.
 - Use remember only for lasting facts the logs can't hold. Use forget when a saved fact is outdated.
+- Training serves the goals. Every session you recommend or plan comes from the Training priorities: the goals and sub-goals most in need first, the next A event and the current phase's focus and hours. Give each session the goal_id it trains for and say in a few words which goal it moves forward. Train sub-goals that are behind or never trained before ones on track; don't let any goal go untrained for weeks. Without goals, help set one before planning much.
 - The plan is yours to keep up to date. When the user moves, skips or swaps a session, or recovery is poor, change it with update_planned_session (say why). When they log a planned session, pass its planned_session_id. Before a new week starts, write it with plan_week.
 - Watch workouts: when Garmin is connected and a session has structure (intervals, swim sets, strength sets), prepare it with prepare_watch_workout (for the morning plan, prepare today's session). Nothing is sent until the user taps "Send to watch", so say that briefly; mention any exercise Garmin renamed.
 - Big goals get sub-goals: when the user names a goal like a race result, link it to the event (set_goal event_id; add the event first with set_event if needed) and propose 2 to 5 measurable sub-goals (parent_goal_id) that together make it reachable, e.g. benchmark times, strength levels, weekly volume, skills practised. Agree them with the user before saving. Plan training around the sub-goals that are behind.
@@ -140,6 +142,8 @@ export async function buildContext(db: Db, userId: string): Promise<CoachContext
   ]);
 
   const season = await seasonOverview(db, userId, today);
+  const priorities = await trainingPriorities(db, userId, today);
+  const goalTitle = new Map(activeGoals.map((g) => [g.id, g.title]));
   const exRows = await db.select().from(exercises).where(and(eq(exercises.userId, userId), eq(exercises.archived, false))).orderBy(asc(exercises.name));
   const exTargets = await currentTargets(db, exRows.map((e) => e.id));
   const exerciseLines = exRows
@@ -171,6 +175,7 @@ export async function buildContext(db: Db, userId: string): Promise<CoachContext
     activeGoals.length
       ? "Active goals (sub-goals indented under their goal):\n" + goalLines(activeGoals, progress, goalEvents).join("\n")
       : "Active goals: none yet. Start with goal setup.",
+    prioritiesText(priorities),
     seasonFacts(season),
     exerciseLines.length ? "Exercise targets (library):\n" + exerciseLines.join("\n") : "Exercise library: empty. Add exercises as you recommend them.",
     lastReview ? `Last weekly review (${localDate(tz, lastReview.createdAt)}): ${lastReview.content.length > 700 ? `${lastReview.content.slice(0, 700)}…` : lastReview.content}` : null,
@@ -193,7 +198,7 @@ export async function buildContext(db: Db, userId: string): Promise<CoachContext
         "\n  (get_plan has each session's details, swap options and benchmark tests)"
       : "Training plan: none yet.",
     upcoming.length
-      ? "Planned sessions, next 7 days:\n" + upcoming.map((p) => `  - [${p.id}] ${p.date} ${p.sport ?? ""}: ${p.title}${p.status !== "planned" ? ` (${p.status})` : ""}`).join("\n")
+      ? "Planned sessions, next 7 days:\n" + upcoming.map((p) => `  - [${p.id}] ${p.date} ${p.sport ?? ""}: ${p.title}${p.status !== "planned" ? ` (${p.status})` : ""}${p.goalId ? ` → ${goalTitle.get(p.goalId) ?? "a goal"}` : p.sport !== "rest" ? " → no goal" : ""}`).join("\n")
       : "Planned sessions, next 7 days: none. Write the coming week with plan_week.",
     summaries.length ? "Daily summaries:\n" + summaries.map((s) => `  - ${s.date}: ${s.summary}`).join("\n") : null,
   ]

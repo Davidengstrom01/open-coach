@@ -101,7 +101,7 @@ interface TrainingData {
   goals: { id: string; title: string; horizon: string; deadline: string | null; tests: string[]; metrics: string[]; results: GoalResult[] }[];
   loadWeeks: { start: string; load: number; km: number }[];
   week: { sessions: number; minutes: number; plannedLeft: number; days: { date: string; done: { sport: string; title: string | null }[]; planned: { sport: string | null; title: string; status: string }[] }[] };
-  upcoming: { id: string; date: string; sport: string | null; title: string; purpose: string | null; status: string; details: string | null; reason: string | null; watch: { status: "ready" | "sent"; name: string; minutes: number; warnings: string[] } | null }[];
+  upcoming: { id: string; goal: string | null; date: string; sport: string | null; title: string; purpose: string | null; status: string; details: string | null; reason: string | null; watch: { status: "ready" | "sent"; name: string; minutes: number; warnings: string[] } | null }[];
   weeks: { start: string; bySport: Record<string, number>; total: number }[];
   sports: string[];
   recent: { id: string; hasRoute: boolean; date: string; sport: string; title: string | null; minutes: number | null; km: number | null; avgHr: number | null; rpe: number | null; load: number | null }[];
@@ -537,6 +537,7 @@ function Training() {
                           {p.status !== "planned" ? ` · ${p.status}` : ""}
                           {p.reason ? ` · changed: ${p.reason}` : ""}
                         </span>
+                        {p.goal && <span className="for-goal">→ {p.goal}</span>}
                       </span>
                     </button>
                     {open === p.id && p.details && <p className="details">{p.details}</p>}

@@ -112,7 +112,7 @@ export async function dashboardRoutes(app: FastifyInstance, deps: { db: Db }) {
       goals: activeGoals.map((g) => ({ id: g.id, title: g.title, horizon: g.horizon, deadline: g.deadline, tests: (g.tests as string[]) ?? [], metrics: (g.metrics as string[]) ?? [], results: goalTests(g) })),
       loadWeeks,
       week: { sessions: thisWeek.length, minutes: Math.round(thisWeek.reduce((a, s) => a + (s.durationS ?? 0), 0) / 60), plannedLeft: planned.filter((p) => p.date >= t && p.date <= addDays(monday, 6) && p.status === "planned" && p.sport !== "rest").length, days },
-      upcoming: planned.filter((p) => p.date >= t).map((p) => ({ id: p.id, date: p.date, sport: p.sport, title: p.title, purpose: p.purpose, status: p.status, details: (p.details as { description?: string })?.description ?? null, reason: (p.details as { change_reason?: string })?.change_reason ?? null, watch: watchSummary(p.details) })),
+      upcoming: planned.filter((p) => p.date >= t).map((p) => ({ id: p.id, goal: p.goalId ? (activeGoals.find((g) => g.id === p.goalId)?.title ?? null) : null, date: p.date, sport: p.sport, title: p.title, purpose: p.purpose, status: p.status, details: (p.details as { description?: string })?.description ?? null, reason: (p.details as { change_reason?: string })?.change_reason ?? null, watch: watchSummary(p.details) })),
       weeks,
       sports,
       recent: sessions.slice(0, 12).map((s) => ({

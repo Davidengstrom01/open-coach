@@ -187,6 +187,8 @@ export const plannedSessions = pgTable(
     /** Option A/B alternatives from the variety engine. */
     options: jsonb("options").notNull().default(sql`'[]'::jsonb`),
     status: plannedStatus("status").notNull().default("planned"),
+    /** The goal or sub-goal this session trains for. */
+    goalId: uuid("goal_id").references(() => goals.id, { onDelete: "set null" }),
     garminWorkoutId: text("garmin_workout_id"),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
